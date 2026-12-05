@@ -123,3 +123,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md). Please us
 - [ ] Real-user usability study and commercial conversion reporting
 
 **The project does not purchase GitHub stars, fabricate users, or display unverified reviews.**
+
+
+## Native operator communication handoff
+For authorized enterprise/venture integrations, use the tenant-scoped [Company OS boundary](docs/COMPANY_OS_BOUNDARY.md) and original owner's configured sender, Reply-To, native CRM and relationship identifiers. The public product does not embed any operator's private sender inventory or grant cross-workspace access.
