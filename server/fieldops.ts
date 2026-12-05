@@ -4,6 +4,7 @@
  * workspace sessions. No independent scheduler, registry, memory or governance.
  * A manual report is never presented as provider/independently verified.
  */
+import { relationshipClosed } from './safety.ts';
 type DB = any;
 const id = () => crypto.randomUUID();
 const clean = (v:any,n=500) => String(v??"").trim().slice(0,n);
@@ -82,10 +83,50 @@ function personalize(template:string,p:any,w:any) {
   };
   return template.replace(/\{(first_name|name|company|title|offer|booking_link|signal)\}/g,(_m,key)=>values[key]||"");
 }
+/** Always read the original workspace's contact, messages and decision history. */
+export async function loadRelationshipContext(db:DB,w:string,pid:string){
+  const relationship=(await db.unsafe("SELECT * FROM os_prospects WHERE workspace_id=$1 AND id=$2",[w,pid]))[0];
+  if(!relationship)return null;
+  const [messages,decisions]=await Promise.all([
+    db.unsafe("SELECT * FROM os_messages WHERE workspace_id=$1 AND prospect_id=$2 ORDER BY created_at DESC,id DESC LIMIT 100",[w,pid]),
+    db.unsafe("SELECT * FROM os_field_evidence WHERE workspace_id=$1 AND prospect_id=$2 ORDER BY created_at DESC,id DESC LIMIT 100",[w,pid])
+  ]);
+  const current=decisions.find((x:any)=>x.kind==="relationship_decision")||null;
+  return {relationship,decision:current,history:messages,evidence:decisions,
+    routing_state:relationshipClosed(relationship)?"CLOSED_HISTORY_ONLY":"CURRENT_RELATIONSHIP",
+    source:"ORIGINAL_WORKSPACE_CRM",history_limit:100,send_authorized:false};
+}
 export async function handleFieldOps(req:Request,db:DB,w:string,api:string,parse:(r:Request)=>Promise<any>):Promise<Response>{
   const method=req.method;
   const parts=api.slice(3).split("/");
   const [resource,resourceId,action]=parts;
+  if(resource==="contacts"&&resourceId&&action==="context"&&method==="GET"){
+    const context=await loadRelationshipContext(db,w,resourceId);
+    return context?reply(context):error("مخاطب پیدا نشد.",404);
+  }
+  if(resource==="contacts"&&resourceId&&action==="decision"&&method==="POST"){
+    const b=await parse(req),decision=clean(b.decision,40),reason=clean(b.reason,2000),ref=validUrl(b.evidence_url);
+    // Workspace-scoped closure only. Reopening is not an ordinary stage edit.
+    if(!["ARCHIVE","EXCLUDE_PROJECT","DO_NOT_REENGAGE","STOP_ADDRESS"].includes(decision)||!reason)
+      return error("تصمیم و دلیل دقیق ضروری است.");
+    if(b.evidence_url&&!ref)return error("نشانی سند نامعتبر است.");
+    const result=await db.begin(async(tx:any)=>{
+      const p=(await tx.unsafe("SELECT * FROM os_prospects WHERE workspace_id=$1 AND id=$2 FOR UPDATE",[w,resourceId]))[0];
+      if(!p)return null;
+      const previous=(await tx.unsafe("SELECT id FROM os_field_evidence WHERE workspace_id=$1 AND prospect_id=$2 AND kind='relationship_decision' ORDER BY created_at DESC,id DESC LIMIT 1",[w,resourceId]))[0];
+      if((previous?.id||null)!==(b.expected_decision_id||null))return {conflict:true};
+      const status=p.status==="unsubscribed"||decision==="STOP_ADDRESS"?"unsubscribed":"lost";
+      const decisionId=id();
+      await tx.unsafe("INSERT INTO os_field_evidence(id,workspace_id,prospect_id,campaign_id,kind,summary,source,reference,verification) VALUES($1,$2,$3,$4,'relationship_decision',$5,$6,$7,'self_reported')",
+        [decisionId,w,resourceId,p.campaign_id,reason,"owner_decision:"+decision,ref]);
+      await tx.unsafe("UPDATE os_prospects SET status=$3,next_action='',next_action_at=NULL,consent_basis=CASE WHEN $3='unsubscribed' THEN '' ELSE consent_basis END WHERE workspace_id=$1 AND id=$2",
+        [w,resourceId,status]);
+      return {decision_id:decisionId,decision,reason,evidence_url:ref,status,routing_state:"CLOSED_HISTORY_ONLY"};
+    });
+    if(!result)return error("مخاطب پیدا نشد.",404);
+    if(result.conflict)return error("تصمیم تغییر کرده است؛ سابقه را دوباره بخوانید.",409);
+    return reply({ok:true,...result});
+  }
   if(resource==="state"&&method==="GET"){
     const [contacts,campaigns,messages,proof,meetings,workspace,completedActions,savedViews]=await Promise.all([
       db.unsafe("SELECT * FROM os_prospects WHERE workspace_id=$1 ORDER BY created_at DESC LIMIT 1000",[w]),
@@ -103,7 +144,8 @@ export async function handleFieldOps(req:Request,db:DB,w:string,api:string,parse
     const repliedToSent=new Set([...responded].filter(pid=>touched.has(pid)));
     const dueNow=contacts.filter((c:any)=>c.next_action_at&&new Date(c.next_action_at).getTime()<=Date.now()&&!["won","lost","unsubscribed"].includes(c.status));
     const unplanned=contacts.filter((c:any)=>!c.next_action_at&&!["won","lost","unsubscribed"].includes(c.status));
-    const pendingDrafts=messages.filter((m:any)=>m.status==="draft"&&m.kind==="manual").length;
+    const activeIds=new Set(contacts.filter((p:any)=>!relationshipClosed(p)).map((p:any)=>p.id));
+    const pendingDrafts=messages.filter((m:any)=>m.status==="draft"&&m.kind==="manual"&&activeIds.has(m.prospect_id)).length;
     const booked=new Set(meetings.map((m:any)=>m.prospect_id));
     contacts.forEach((c:any)=>{if(c.outcome==="booked"||c.status==="meeting")booked.add(c.id)});
     const qualified=contacts.filter((c:any)=>["qualified","meeting","won"].includes(c.status)||c.outcome==="qualified");
@@ -244,6 +286,7 @@ export async function handleFieldOps(req:Request,db:DB,w:string,api:string,parse
   if(resource==="contacts"&&resourceId&&method==="PATCH"){
     const b=await parse(req),found=await db.unsafe("SELECT id,status FROM os_prospects WHERE workspace_id=$1 AND id=$2",[w,resourceId]);
     if(!found.length)return error("مخاطب پیدا نشد.",404);
+    if(relationshipClosed(found[0])&&(b.status&&b.status!==found[0].status||b.next_action||b.next_action_at||b.handoff_to||b.email||b.consent_basis))return error("رابطه بسته است؛ سابقه محفوظ است.",409);
     const keys=["company","name","email","title","region","source","source_url","signal","consent_basis","owner","status","next_action","next_action_at","match_quality","qualification","outcome","evidence_url","channel","campaign_id","handoff_to","handoff_type","response_summary"];
     const sizes:any={company:200,name:150,email:250,title:150,region:200,source:80,source_url:900,signal:600,consent_basis:850,owner:120,status:50,next_action:400,qualification:900,outcome:70,evidence_url:900,channel:35,campaign_id:80,handoff_to:120,handoff_type:30,response_summary:1500};
     const fields:string[]=[],vals:any[]=[w,resourceId];
@@ -267,7 +310,8 @@ export async function handleFieldOps(req:Request,db:DB,w:string,api:string,parse
     }
     if(!fields.length)return error("تغییری ثبت نشده.");
     if(b.status==="unsubscribed"){fields.push("consent_basis=''");}
-    await db.unsafe("UPDATE os_prospects SET "+fields.join(",")+" WHERE workspace_id=$1 AND id=$2",vals);
+    const changed=await db.unsafe("UPDATE os_prospects SET "+fields.join(",")+" WHERE workspace_id=$1 AND id=$2 AND status=$"+(vals.length+1)+" RETURNING id",[...vals,found[0].status]);
+    if(!changed.length)return error("وضعیت مخاطب تغییر کرده است.",409);
     await audit(db,w,"fa_contact","اطلاعات یا اقدام بعدی مخاطب ویرایش شد: "+resourceId);
     return reply({ok:true});
   }
@@ -276,7 +320,7 @@ export async function handleFieldOps(req:Request,db:DB,w:string,api:string,parse
     const p=(await db.unsafe("SELECT * FROM os_prospects WHERE workspace_id=$1 AND id=$2",[w,pid]))[0];
     const c=(await db.unsafe("SELECT * FROM os_campaigns WHERE workspace_id=$1 AND id=$2",[w,cid]))[0];
     if(!p||!c)return error("مخاطب و کمپین معتبر لازم است.");
-    if(p.status==="unsubscribed")return error("این مخاطب لغو ارتباط کرده است.");
+    if(relationshipClosed(p))return error("رابطه بسته است؛ پیش‌نویس جدید مجاز نیست.",409);
     const ws=(await db.unsafe("SELECT offer,calendly FROM os_workspaces WHERE id=$1",[w]))[0];
     const proposalSubject=personalize(clean(b.subject,270)||c.subject,p,ws);
     const proposalBody=personalize(clean(b.body,5500)||c.body,p,ws);
@@ -292,15 +336,15 @@ export async function handleFieldOps(req:Request,db:DB,w:string,api:string,parse
     const b=await parse(req),m=(await db.unsafe("SELECT * FROM os_messages WHERE workspace_id=$1 AND id=$2",[w,resourceId]))[0];
     if(!m||m.status!=="draft"||m.kind!=="manual")return error("فقط پیش‌نویس ارسال‌نشده قابل ثبت است.");
     const p=(await db.unsafe("SELECT status FROM os_prospects WHERE workspace_id=$1 AND id=$2",[w,m.prospect_id]))[0];
-    if(!p||p.status==="unsubscribed")return error("ارسال برای این مخاطب قابل ثبت نیست.");
+    if(!p||relationshipClosed(p))return error("رابطه بسته است؛ پیش‌نویس قدیمی قابل اجرا نیست.",409);
     const actual=clean(b.actual_body,5500),subject=clean(b.actual_subject,270)||m.proposed_subject,
       channel=validChannel(clean(b.channel,35)||m.channel),date=iso(b.occurred_at)||new Date().toISOString(),
       proof=validUrl(b.evidence_url),externalId=clean(b.external_message_id,220);
     if(!actual)return error("متن واقعاً ارسال‌شده را وارد کنید.");
-    const changed=await db.unsafe("UPDATE os_messages SET actual_subject=$3,actual_body=$4,channel=$5,status='manually_sent',provenance='self_reported',occurred_at=$6,evidence_url=$7,external_message_id=$8 WHERE workspace_id=$1 AND id=$2 AND status='draft' RETURNING id",
+    const changed=await db.unsafe("UPDATE os_messages SET actual_subject=$3,actual_body=$4,channel=$5,status='manually_sent',provenance='self_reported',occurred_at=$6,evidence_url=$7,external_message_id=$8 WHERE workspace_id=$1 AND id=$2 AND status='draft' AND EXISTS(SELECT 1 FROM os_prospects p WHERE p.workspace_id=$1 AND p.id=os_messages.prospect_id AND p.status NOT IN ('lost','unsubscribed')) RETURNING id",
       [w,resourceId,subject,actual,channel,date,proof,externalId]);
     if(!changed.length)return error("این پیام قبلاً ثبت شده است.",409);
-    await db.unsafe("UPDATE os_prospects SET status=CASE WHEN status IN ('new','research','qualified','sending') THEN 'contacted' ELSE status END, sent_at=coalesce(sent_at,$3),next_action=CASE WHEN next_action='' THEN 'پیگیری پاسخ' ELSE next_action END,channel=$4 WHERE workspace_id=$1 AND id=$2",
+    await db.unsafe("UPDATE os_prospects SET status=CASE WHEN status IN ('new','research','qualified','sending') THEN 'contacted' ELSE status END, sent_at=coalesce(sent_at,$3),next_action=CASE WHEN status NOT IN ('lost','unsubscribed') AND next_action='' THEN 'پیگیری پاسخ' ELSE next_action END,channel=$4 WHERE workspace_id=$1 AND id=$2",
       [w,m.prospect_id,date,channel]);
     await evidence(db,w,m.prospect_id,m.campaign_id,m.id,"manual_send","اپراتور گزارش داد که پیام واقعاً ارسال شده است.","operator_report",proof||externalId,"self_reported");
     await audit(db,w,"fa_manual_send","ارسال دستی گزارش شد (غیرتأییدشده از سمت provider).");
@@ -326,13 +370,15 @@ export async function handleFieldOps(req:Request,db:DB,w:string,api:string,parse
     const p=(await db.unsafe("SELECT * FROM os_prospects WHERE workspace_id=$1 AND id=$2",[w,pid]))[0];
     if(!p)return error("مخاطب پیدا نشد.",404);
     if(!outcomeTypes.includes(outcome))return error("نتیجه نامعتبر است.");
+    if(relationshipClosed(p))return error("رابطه بسته است؛ سند تاریخی را بدون تغییر وضعیت ثبت کنید.",409);
     const summary=clean(b.summary,2000),ref=validUrl(b.evidence_url),when=iso(b.when_at);
     if(!summary)return error("شرح نتیجه و مبنای ثبت ضروری است.");
     if(b.when_at&&!when)return error("زمان جلسه نامعتبر است.");
     const status=outcome==="qualified"?"qualified":outcome==="booked"?"meeting":outcome==="converted"?"won":
       outcome==="lost"||outcome==="not_fit"?"lost":p.status;
-    await db.unsafe("UPDATE os_prospects SET outcome=$3,status=$4,outcome_reported_at=now(),evidence_url=$5,qualification=CASE WHEN $3='qualified' THEN $6 ELSE qualification END WHERE workspace_id=$1 AND id=$2",
+    const changed=await db.unsafe("UPDATE os_prospects SET outcome=$3,status=$4,outcome_reported_at=now(),evidence_url=$5,qualification=CASE WHEN $3='qualified' THEN $6 ELSE qualification END WHERE workspace_id=$1 AND id=$2 AND status NOT IN ('lost','unsubscribed') RETURNING id",
       [w,pid,outcome,status,ref,summary]);
+    if(!changed.length)return error("وضعیت مخاطب تغییر کرده است.",409);
     if(outcome==="booked"&&when){
       await db.unsafe("INSERT INTO os_meetings(id,workspace_id,prospect_id,when_at,url,notes) VALUES($1,$2,$3,$4,$5,$6)",[id(),w,pid,when,validUrl(b.meeting_url),summary]);
     }
@@ -355,7 +401,7 @@ export async function handleFieldOps(req:Request,db:DB,w:string,api:string,parse
       target=clean(b.handoff_to,120),next=clean(b.next_action,400),date=iso(b.next_action_at);
     if(!allowedHandoffs.includes(kind)||kind==="none"||!target||!next)return error("نوع ارجاع، مسئول و اقدام بعدی ضروری است.");
     if(b.next_action_at&&!date)return error("زمان اقدام نامعتبر است.");
-    const p=(await db.unsafe("UPDATE os_prospects SET handoff_type=$3,handoff_to=$4,next_action=$5,next_action_at=$6,owner=$4 WHERE workspace_id=$1 AND id=$2 RETURNING id,campaign_id",[w,pid,kind,target,next,date]))[0];
+    const p=(await db.unsafe("UPDATE os_prospects SET handoff_type=$3,handoff_to=$4,next_action=$5,next_action_at=$6,owner=$4 WHERE workspace_id=$1 AND id=$2 AND status NOT IN ('lost','unsubscribed') RETURNING id,campaign_id",[w,pid,kind,target,next,date]))[0];
     if(!p)return error("مخاطب پیدا نشد.",404);
     await evidence(db,w,pid,p.campaign_id,"","handoff","ارجاع پیشنهادی "+kind+" به "+target+"؛ اقدام: "+next,"local_task","","self_reported");
     await audit(db,w,"fa_handoff","ارجاع در صف داخلی ثبت شد؛ اجرای Agent ادعا نشده.");
