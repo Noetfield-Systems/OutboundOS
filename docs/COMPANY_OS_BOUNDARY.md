@@ -11,3 +11,7 @@ Required wire contract when activated:
 - No unapproved money movement, nonconsensual messaging or fabricated evidence.
 
 The product remains fully usable independently. Provider APIs and campaign automation are separate from the higher-level Founder OS commissioning state.
+
+
+## Send and reply evidence handoff
+The existing authorized integration supplies workspace/venture identity, native tenant and relationship or deal reference, explicit authorized From and Reply-To, provider message/thread ID and message purpose. Store provider acceptance separately from delivery, bounce, reply, opt-out and actual conversion. Resolve replies by original immutable message/thread within the same workspace; ambiguous new inbound messages remain in the existing operator's queue until identified. Reconcile the source-owned CRM and next action with message-ID idempotency; external portfolio reporting contains only authorized aggregates and evidence references. Do not hardcode private operator domains or aliases in public source, infer authority from a shared mailbox, create another sender or claim provider E2E from a document. This is an integration contract, not an implemented external adapter.
