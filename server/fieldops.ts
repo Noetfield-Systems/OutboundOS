@@ -87,11 +87,12 @@ function personalize(template:string,p:any,w:any) {
 export async function loadRelationshipContext(db:DB,w:string,pid:string){
   const relationship=(await db.unsafe("SELECT * FROM os_prospects WHERE workspace_id=$1 AND id=$2",[w,pid]))[0];
   if(!relationship)return null;
-  const [messages,decisions]=await Promise.all([
+  const [messages,decisions,latestDecision]=await Promise.all([
     db.unsafe("SELECT * FROM os_messages WHERE workspace_id=$1 AND prospect_id=$2 ORDER BY created_at DESC,id DESC LIMIT 100",[w,pid]),
-    db.unsafe("SELECT * FROM os_field_evidence WHERE workspace_id=$1 AND prospect_id=$2 ORDER BY created_at DESC,id DESC LIMIT 100",[w,pid])
+    db.unsafe("SELECT * FROM os_field_evidence WHERE workspace_id=$1 AND prospect_id=$2 ORDER BY created_at DESC,id DESC LIMIT 100",[w,pid]),
+    db.unsafe("SELECT * FROM os_field_evidence WHERE workspace_id=$1 AND prospect_id=$2 AND kind='relationship_decision' ORDER BY created_at DESC,id DESC LIMIT 1",[w,pid])
   ]);
-  const current=decisions.find((x:any)=>x.kind==="relationship_decision")||null;
+  const current=latestDecision[0]||null;
   return {relationship,decision:current,history:messages,evidence:decisions,
     routing_state:relationshipClosed(relationship)?"CLOSED_HISTORY_ONLY":"CURRENT_RELATIONSHIP",
     source:"ORIGINAL_WORKSPACE_CRM",history_limit:100,send_authorized:false};
@@ -107,7 +108,7 @@ export async function handleFieldOps(req:Request,db:DB,w:string,api:string,parse
   if(resource==="contacts"&&resourceId&&action==="decision"&&method==="POST"){
     const b=await parse(req),decision=clean(b.decision,40),reason=clean(b.reason,2000),ref=validUrl(b.evidence_url);
     // Workspace-scoped closure only. Reopening is not an ordinary stage edit.
-    if(!["ARCHIVE","EXCLUDE_PROJECT","DO_NOT_REENGAGE","STOP_ADDRESS"].includes(decision)||!reason)
+    if(!["ARCHIVE","DO_NOT_REENGAGE","STOP_ADDRESS"].includes(decision)||!reason)
       return error("تصمیم و دلیل دقیق ضروری است.");
     if(b.evidence_url&&!ref)return error("نشانی سند نامعتبر است.");
     const result=await db.begin(async(tx:any)=>{
