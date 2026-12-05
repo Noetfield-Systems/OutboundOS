@@ -108,3 +108,50 @@ test('Persian pilot: another guest workspace cannot read first workspace records
     expect(bState.contacts.some((c:any)=>c.company==='Synthetic Workspace Isolation')).toBe(false);
   } finally {await one.close();await two.close()}
 });
+
+
+test('Owner decision survives stale replies, drafts, outcomes and agent handoff', async ({page,browser})=>{
+  await page.goto('/fa');
+  await expect(page.locator('#connection')).toContainText('فضای کاری متصل');
+  const result=await page.evaluate(async()=>{
+    const request=async(path:string,method='GET',data?:any)=>{
+      const r=await fetch('/api/fa/'+path,{method,headers:{'content-type':'application/json'},...(data===undefined?{}:{body:JSON.stringify(data)})});
+      return {status:r.status,data:await r.json()};
+    };
+    const campaign=await request('campaigns','POST',{name:'Decision regression',subject:'Fixture subject',body:'Fixture body for QA'});
+    const contact=await request('contacts','POST',{name:'QA only',company:'Fixture company',email:'closed-regression@example.net',source:'synthetic-fixture',next_action:'Prepare message',campaign_id:campaign.data.id});
+    const pid=contact.data.id;
+    const draft=await request('drafts','POST',{prospect_id:pid,campaign_id:campaign.data.id});
+    const decision=await request('contacts/'+pid+'/decision','POST',{decision:'DO_NOT_REENGAGE',reason:'Founder closed synthetic recruitment after quoted fee',evidence_url:'https://example.net/fixture',expected_decision_id:null});
+    const stale=await request('contacts/'+pid+'/decision','POST',{decision:'ARCHIVE',reason:'Stale old decision',expected_decision_id:null});
+    const edit=await request('contacts/'+pid,'PATCH',{status:'qualified',next_action:'Restart'});
+    const draftAgain=await request('drafts','POST',{prospect_id:pid,campaign_id:campaign.data.id});
+    const confirm=await request('messages/'+draft.data.id+'/confirm','POST',{actual_body:'Never sent'});
+    const reply=await request('replies','POST',{prospect_id:pid,body:'Historical positive reply received late'});
+    const outcome=await request('outcomes','POST',{prospect_id:pid,outcome:'qualified',summary:'Stale positive outcome'});
+    const handoff=await request('handoff','POST',{prospect_id:pid,handoff_type:'agent',handoff_to:'Fixture agent',next_action:'Restart'});
+    const context=await request('contacts/'+pid+'/context');
+    const state=await request('state');
+    return {campaign,contact,draft,decision,stale,edit,draftAgain,confirm,reply,outcome,handoff,context,state,pid};
+  });
+  expect(result.campaign.status).toBe(201);
+  expect(result.contact.status).toBe(201);
+  expect(result.draft.status).toBe(201);
+  expect(result.decision.status).toBe(200);
+  for(const x of [result.stale,result.edit,result.draftAgain,result.confirm,result.outcome])expect(x.status).toBe(409);
+  expect(result.handoff.status).toBeGreaterThanOrEqual(400);
+  expect(result.reply.status).toBe(201);
+  expect(result.context.data.relationship.status).toBe('lost');
+  expect(result.context.data.routing_state).toBe('CLOSED_HISTORY_ONLY');
+  expect(result.context.data.decision.summary).toContain('quoted fee');
+  expect(result.context.data.decision.reference).toBe('https://example.net/fixture');
+  expect(result.context.data.history.some((m:any)=>m.body.includes('Historical positive reply'))).toBe(true);
+  expect(result.context.data.relationship.next_action).toBe('');
+  expect(result.state.data.metrics.pending_drafts).toBe(0);
+  const other=await browser.newContext();
+  try{
+    const p=await other.newPage();await p.goto('/fa');
+    await expect(p.locator('#connection')).toContainText('فضای کاری متصل');
+    expect((await p.request.get('/api/fa/contacts/'+result.pid+'/context')).status()).toBe(404);
+  }finally{await other.close()}
+});
