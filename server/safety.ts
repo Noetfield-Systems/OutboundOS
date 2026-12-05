@@ -17,3 +17,11 @@ export const boundedBody = (content:string,max=350000)=>{
   return JSON.parse(content);
 };
 export const isValidInboundEmail=(v:unknown)=>typeof v==="string"&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
+
+
+// Sales replies use their original observed incoming message. Terminal sales
+// dispositions remain closed; independent support/contract lanes are not this route.
+export const eligibleForReply=(p:any,inbound:any)=>Boolean(
+  p && isValidInboundEmail(p.email) && !["lost","unsubscribed","needs_review"].includes(p.status)
+  && inbound && inbound.direction==="inbound" && typeof inbound.id==="string" && inbound.id.length>0
+);
