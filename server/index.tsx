@@ -300,7 +300,7 @@ async function dispatch(wid:string,cid:string,followup=false,limit=10){
   // A previously attempted initial contact must not be regenerated as new.
   // A reply or unresolved send must be handled by its original thread.
   if(history.some(x=>x.direction==="inbound"||["queued","unknown"].includes(x.status))||
-     (!followup&&history.some(x=>x.direction==="outbound"&&["sent","delivered","bounced","complained","reported_sent"].includes(x.status)))){skipped++;continue;}
+     (!followup&&history.some(x=>x.direction==="outbound"&&["sent","delivered","bounced","complained","manually_sent"].includes(x.status)))){skipped++;continue;}
   // Personalization runs before claiming a slot so provider latency never holds a database lock.
   const draft=followup?{
     subject:replaceWords(c.followup_subject||"Following up: "+c.subject,p,w),
@@ -314,7 +314,7 @@ async function dispatch(wid:string,cid:string,followup=false,limit=10){
     const capNow=(await sql.unsafe("SELECT daily_limit FROM os_workspaces WHERE id=$1",[wid]))[0]?.daily_limit||20;
     const today=(await sql.unsafe("SELECT count(*)::int AS n FROM os_messages WHERE workspace_id=$1 AND direction='outbound' AND status IN ('queued','sent','delivered','unknown') AND created_at>=date_trunc('day',now())",[wid]))[0].n;
     if(dailyCapacity(today,capNow,1)===0)return false;
-    const claim=await sql.unsafe("UPDATE os_prospects SET status='sending' WHERE id=$1 AND workspace_id=$2 AND status=$3 AND email=$4 AND trim(consent_basis)<>'' AND NOT EXISTS(SELECT 1 FROM os_messages m WHERE m.workspace_id=$2 AND m.prospect_id=$1 AND (m.direction='inbound' OR m.status IN ('queued','unknown'))) RETURNING id",[p.id,wid,prior,p.email]);
+    const claim=await sql.unsafe("UPDATE os_prospects SET status='sending' WHERE id=$1 AND workspace_id=$2 AND status=$3 AND email=$4 AND trim(consent_basis)<>'' AND NOT EXISTS(SELECT 1 FROM os_messages m WHERE m.workspace_id=$2 AND m.prospect_id=$1 AND (m.direction='inbound' OR m.status IN ('queued','unknown') OR (NOT $5::boolean AND m.direction='outbound' AND m.status IN ('sent','delivered','bounced','complained','manually_sent')))) RETURNING id",[p.id,wid,prior,p.email,followup]);
     if(!claim.length)return false;
     await sql.unsafe("INSERT INTO os_messages(id,workspace_id,prospect_id,campaign_id,subject,body,status,kind) VALUES($1,$2,$3,$4,$5,$6,'queued',$7)",[mId,wid,p.id,cid,draft.subject,draft.body,followup?"followup":"initial"]);
     return true;
@@ -323,6 +323,7 @@ async function dispatch(wid:string,cid:string,followup=false,limit=10){
   const current=(await db.unsafe("SELECT status,email,consent_basis FROM os_prospects WHERE id=$1 AND workspace_id=$2",[p.id,wid]))[0];
   if(!current||current.status!=="sending"||current.email!==p.email||!String(current.consent_basis||"").trim()){
    await db.unsafe("UPDATE os_messages SET status='cancelled' WHERE id=$1 AND workspace_id=$2 AND status='queued'",[mId,wid]);
+   await db.unsafe("UPDATE os_prospects SET status='needs_review' WHERE id=$1 AND workspace_id=$2 AND status='sending'",[p.id,wid]);
    skipped++;continue;
   }
   const unsub=(Bun.env.PUBLIC_BASE_URL||"https://"+Bun.env.RAILWAY_PUBLIC_DOMAIN).replace(/\/$/,"")+"/u/"+p.unsub_token;
