@@ -11,6 +11,9 @@ import { eligibleForSend,sendableCampaign,dailyCapacity,webhookEventId,boundedBo
 import { PRIVACY_PAGE, TERMS_PAGE } from "./marketing.ts";
 import { PUBLIC_NEXT } from "./public-next.ts";
 import { initFieldOps, handleFieldOps } from "./fieldops.ts";
+import { parsePortfolioRoutes, routeSenderMatches, runIndependent } from "./portfolio-worker.ts";
+const portfolioRoutes=()=>parsePortfolioRoutes(Bun.env.PORTFOLIO_OUTREACH_ROUTES);
+const portfolioRoute=(wid:string)=>portfolioRoutes().find(r=>r.workspace_id===wid);
 
 const db=postgres(Bun.env.DATABASE_URL||"",{max:7,connect_timeout:10,idle_timeout:15});
 const PORT=Number(Bun.env.PORT||8080);
@@ -192,7 +195,8 @@ async function service(wid:string,providerName:string){
  const row=(await db.unsafe("SELECT cipher,nonce,config FROM os_integrations WHERE workspace_id=$1 AND provider=$2",[wid,providerName]))[0];
  const secret=row?await decryptSecret(row.cipher,row.nonce):"";
  const fallback:any={openai:Bun.env.OPENAI_API_KEY,apollo:Bun.env.APOLLO_API_KEY,resend:Bun.env.RESEND_API_KEY,webhook:Bun.env.RESEND_WEBHOOK_SECRET};
- return {key:secret||fallback[providerName]||"",from:row?.config?.mail_from||Bun.env.MAIL_FROM||""};
+ if(providerName==="resend"&&portfolioRoute(wid))return {key:secret,from:row?.config?.mail_from||"",workspaceCredential:!!secret};
+ return {key:secret||fallback[providerName]||"",from:row?.config?.mail_from||Bun.env.MAIL_FROM||"",workspaceCredential:!!secret};
 }
 async function capabilities(wid:string){
  const [ai,apollo,resend,webhook]=await Promise.all(["openai","apollo","resend","webhook"].map(p=>service(wid,p)));
@@ -276,8 +280,10 @@ async function dispatch(wid:string,cid:string,followup=false,limit=10){
  if(!w.saved)throw Error("Save your workspace with a passkey to enable outbound emails.");
  const mail=await service(wid,"resend");
  if(!mail.key||!mail.from)throw Error("Connect a verified Resend sender in Integrations.");
+ const route=portfolioRoute(wid);
+ if(route&&!routeSenderMatches(route,mail.from,mail.workspaceCredential))throw Error("Portfolio sender does not match the configured venture mailbox.");
  if(!w.offer)throw Error("Save your business offer before sending.");
- const cap=Math.max(1,Math.min(1000,Number(w.daily_limit)||20));
+ const cap=Math.max(1,Math.min(route?.daily_limit??1000,Number(w.daily_limit)||20));
  await reconcileUnknown(wid);
  const used=(await db.unsafe("SELECT count(*)::int AS n FROM os_messages WHERE workspace_id=$1 AND direction='outbound' AND status IN ('queued','sent','delivered','unknown') AND created_at>=date_trunc('day',now())",[wid]))[0].n;
  const capacity=dailyCapacity(used,cap,limit);
@@ -305,7 +311,7 @@ async function dispatch(wid:string,cid:string,followup=false,limit=10){
     if(active[0]?.status!=="active")return false;
     const capNow=(await sql.unsafe("SELECT daily_limit FROM os_workspaces WHERE id=$1",[wid]))[0]?.daily_limit||20;
     const today=(await sql.unsafe("SELECT count(*)::int AS n FROM os_messages WHERE workspace_id=$1 AND direction='outbound' AND status IN ('queued','sent','delivered','unknown') AND created_at>=date_trunc('day',now())",[wid]))[0].n;
-    if(dailyCapacity(today,capNow,1)===0)return false;
+    if(dailyCapacity(today,Math.min(capNow,route?.daily_limit??1000),1)===0)return false;
     const claim=await sql.unsafe("UPDATE os_prospects SET status='sending' WHERE id=$1 AND workspace_id=$2 AND status=$3 AND email IS NOT NULL AND trim(consent_basis)<>'' RETURNING id",[p.id,wid,prior]);
     if(!claim.length)return false;
     await sql.unsafe("INSERT INTO os_messages(id,workspace_id,prospect_id,campaign_id,subject,body,status,kind) VALUES($1,$2,$3,$4,$5,$6,'queued',$7)",[mId,wid,p.id,cid,draft.subject,draft.body,followup?"followup":"initial"]);
@@ -350,8 +356,8 @@ async function runAgent(wid:string){
  const c=(await db.unsafe("SELECT * FROM os_campaigns WHERE workspace_id=$1 AND status='active' ORDER BY created_at DESC LIMIT 1",[wid]))[0];
  const mail=await service(wid,"resend");
  if(c&&mail.key&&mail.from){
-  try{report.initial=await dispatch(wid,c.id,false,10)}catch(e){report.initial={error:E(e)}}
   try{report.followups=await dispatch(wid,c.id,true,5)}catch(e){report.followups={error:E(e)}}
+  try{report.initial=await dispatch(wid,c.id,false,10)}catch(e){report.initial={error:E(e)}}
  }
  await event(wid,"agent_cycle","Autopilot cycle completed; "+(report.initial?.sent||0)+" first touches and "+(report.followups?.sent||0)+" follow-ups.");
  return report;
@@ -483,9 +489,12 @@ async function handler(req:Request):Promise<Response>{
  if(path==="/internal/agent/run"&&method==="POST"){
   if(!Bun.env.WORKER_SECRET||req.headers.get("x-worker-secret")!==Bun.env.WORKER_SECRET)return fail("Unauthorized",401);
   const items=await db.unsafe("SELECT id FROM os_workspaces WHERE enabled=true AND saved=true ORDER BY updated_at DESC LIMIT 30");
-  const runs=[];
-  for(const x of items)runs.push({workspace:x.id,result:await runAgent(x.id)});
-  const bridge=await flushBridge(db);return J({ok:true,workspaces:items.length,runs,bridge});
+  const roster=portfolioRoutes();
+  const native=roster.length?await db.unsafe("SELECT id FROM os_workspaces WHERE enabled=true AND saved=true AND id=ANY($1::text[])",[roster.map(x=>x.workspace_id)]):[];
+  const selected=[...native,...items.filter(x=>!roster.some(r=>r.workspace_id===x.id))];
+  const outcomes=await runIndependent(selected,x=>runAgent(x.id),4);
+  const runs=selected.map((x,i)=>({workspace:x.id,result:outcomes[i]}));
+  const bridge=await flushBridge(db);return J({ok:true,workspaces:selected.length,runs,bridge});
  }
 
  if(path==="/api/bridge/mission"&&method==="POST"){
