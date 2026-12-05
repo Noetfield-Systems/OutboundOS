@@ -1,6 +1,10 @@
+export const relationshipClosed = (p:any) => Boolean(p && ["lost","unsubscribed"].includes(p.status));
+// A late event may enrich history, but must not reverse a closed relationship.
+export const preserveRelationshipStatus = (current:string,next:string) =>
+  relationshipClosed({status:current}) ? current : next;
 
 export const eligibleForSend = (p:any) => Boolean(
-  p && typeof p.email==="string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.email)
+  p && !relationshipClosed(p) && typeof p.email==="string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.email)
   && typeof p.consent_basis==="string" && p.consent_basis.trim()
   && (p.status==="qualified"||p.status==="contacted")
 );
