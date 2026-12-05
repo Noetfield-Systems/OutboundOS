@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { eligibleForSend,sendableCampaign,dailyCapacity,webhookEventId,boundedBody,isUnknownSend,isValidInboundEmail } from "../server/safety.ts";
+import { eligibleForSend,sendableCampaign,dailyCapacity,webhookEventId,boundedBody,isUnknownSend,isValidInboundEmail,eligibleForReply } from "../server/safety.ts";
 import { validateSalesMission } from "../server/contract.ts";
 const makeLead=(overrides={})=>({name:"Test Buyer",email:"buyer@example.com",consent_basis:"Valid documented consent",status:"qualified",...overrides});
 test("Persona 01 — first-time guest cannot accidentally send",()=>{
@@ -53,4 +53,14 @@ test("Persona 09 — Company OS tenant/permit cannot be faked",()=>{
 test("Persona 10 — follow-up email remains opt-in and valid",()=>{
   expect(eligibleForSend(makeLead({status:"contacted"}))).toBe(true);
   expect(eligibleForSend(makeLead({status:"contacted",consent_basis:"  "}))).toBe(false);
+});
+
+
+test("Native sales reply requires an actual incoming event and nonterminal relationship",()=>{
+ const inbound={id:"inbound-fixture",direction:"inbound"};
+ for(const status of ["lost","unsubscribed","needs_review"])expect(eligibleForReply(makeLead({status}),inbound)).toBe(false);
+ expect(eligibleForReply(makeLead({status:"replied"}),null)).toBe(false);
+ expect(eligibleForReply(makeLead({status:"replied"}),{id:"outbound",direction:"outbound"})).toBe(false);
+ expect(eligibleForReply(makeLead({status:"replied"}),inbound)).toBe(true);
+ expect(eligibleForReply(makeLead({status:"meeting"}),inbound)).toBe(true);
 });
