@@ -308,12 +308,18 @@ async function dispatch(wid:string,cid:string,followup=false,limit=10){
     const capNow=(await sql.unsafe("SELECT daily_limit FROM os_workspaces WHERE id=$1",[wid]))[0]?.daily_limit||20;
     const today=(await sql.unsafe("SELECT count(*)::int AS n FROM os_messages WHERE workspace_id=$1 AND direction='outbound' AND status IN ('queued','sent','delivered','unknown') AND created_at>=date_trunc('day',now())",[wid]))[0].n;
     if(dailyCapacity(today,capNow,1)===0)return false;
-    const claim=await sql.unsafe("UPDATE os_prospects SET status='sending' WHERE id=$1 AND workspace_id=$2 AND status=$3 AND email=$4 AND trim(consent_basis)<>'' AND NOT EXISTS(SELECT 1 FROM os_messages m WHERE m.workspace_id=$2 AND m.prospect_id=$1 AND m.direction='inbound') RETURNING id",[p.id,wid,prior,p.email]);
+    const claim=await sql.unsafe("UPDATE os_prospects SET status='sending' WHERE id=$1 AND workspace_id=$2 AND status=$3 AND email=$4 AND trim(consent_basis)<>'' AND NOT EXISTS(SELECT 1 FROM os_messages m WHERE m.workspace_id=$2 AND m.prospect_id=$1 AND (m.direction='inbound' OR m.status IN ('queued','unknown') OR (NOT $5::boolean AND m.direction='outbound' AND m.status IN ('sent','delivered','bounced','complained','manually_sent')))) AND (NOT $5::boolean OR (SELECT count(*) FROM os_messages m WHERE m.workspace_id=$2 AND m.prospect_id=$1 AND m.campaign_id=$6 AND m.direction='outbound' AND m.status IN ('sent','delivered'))=1) RETURNING id",[p.id,wid,prior,p.email,followup,cid]);
     if(!claim.length)return false;
     await sql.unsafe("INSERT INTO os_messages(id,workspace_id,prospect_id,campaign_id,subject,body,status,kind) VALUES($1,$2,$3,$4,$5,$6,'queued',$7)",[mId,wid,p.id,cid,draft.subject,draft.body,followup?"followup":"initial"]);
     return true;
   });
   if(!reserved){skipped++;continue;}
+  const current=(await db.unsafe("SELECT status,email,consent_basis FROM os_prospects WHERE workspace_id=$1 AND id=$2",[wid,p.id]))[0];
+  if(!current||current.status!=="sending"||current.email!==p.email||!String(current.consent_basis||"").trim()){
+   await db.unsafe("UPDATE os_messages SET status='cancelled' WHERE id=$1 AND workspace_id=$2 AND status='queued'",[mId,wid]);
+   await db.unsafe("UPDATE os_prospects SET status='needs_review' WHERE id=$1 AND workspace_id=$2 AND status='sending'",[p.id,wid]);
+   skipped++;continue;
+  }
   const unsub=(Bun.env.PUBLIC_BASE_URL||"https://"+Bun.env.RAILWAY_PUBLIC_DOMAIN).replace(/\/$/,"")+"/u/"+p.unsub_token;
   try{
    const response=await fetch("https://api.resend.com/emails",{method:"POST",headers:{
@@ -325,14 +331,14 @@ async function dispatch(wid:string,cid:string,followup=false,limit=10){
    const result=await response.json().catch(()=>({})) as any;
    if(!response.ok||!result.id)throw Error("Resend HTTP "+response.status);
    await db.unsafe("UPDATE os_messages SET status='sent',provider_id=$2 WHERE id=$1",[mId,result.id]);
-   await db.unsafe("UPDATE os_prospects SET status=CASE WHEN status IN ('lost','unsubscribed','replied') THEN status ELSE 'contacted' END,sent_at=now() WHERE id=$1 AND workspace_id=$2",[p.id,wid]);
+   await db.unsafe("UPDATE os_prospects SET status=CASE WHEN status='sending' THEN 'contacted' ELSE status END,sent_at=now() WHERE id=$1 AND workspace_id=$2",[p.id,wid]);
    sent++;
   }catch(err){
    // A network timeout is ambiguous: provider might have accepted the message.
    // Never blindly resubmit an ambiguous attempt: preserve the idempotency receipt for review.
    const ambiguous=err instanceof Error && (/timeout|abort|network|fetch/i.test(err.message)||err.name==="TimeoutError");
    await db.unsafe("UPDATE os_messages SET status=$2 WHERE id=$1",[mId,ambiguous?"unknown":"failed"]);
-   await db.unsafe("UPDATE os_prospects SET status=CASE WHEN status IN ('lost','unsubscribed','replied') THEN status ELSE $2 END WHERE id=$1 AND workspace_id=$3",[p.id,ambiguous?"needs_review":prior,wid]);
+   await db.unsafe("UPDATE os_prospects SET status=CASE WHEN status='sending' THEN $2 ELSE status END WHERE id=$1 AND workspace_id=$3",[p.id,ambiguous?"needs_review":prior,wid]);
    failed++;
    await event(wid,"send_error",ambiguous?"Provider response unknown; review before retry":"Email not accepted by provider");
   }
@@ -667,7 +673,7 @@ async function handler(req:Request):Promise<Response>{
   const b=await readJson(req),lead=(await db.unsafe("SELECT * FROM os_prospects WHERE workspace_id=$1 AND id=$2",[w,trim(b.prospect_id,80)]))[0];
   if(!lead)return fail("Contact not found",404);
   const context=await loadRelationshipContext(db,w,lead.id);
-  if(!context||context.routing_state==="CLOSED_HISTORY_ONLY")return fail("Relationship closed; history only.",409);
+  if(!context||context.routing_state==="CLOSED_HISTORY_ONLY"||context.relationship.status==='needs_review')return fail("Relationship closed or unresolved; read original context.",409);
   const latest=context.history.find((m:any)=>m.direction==="inbound");
   if(!latest)return fail("No incoming message to reply to.");
   const workspace=(await db.unsafe("SELECT * FROM os_workspaces WHERE id=$1",[w]))[0];
@@ -688,13 +694,20 @@ async function handler(req:Request):Promise<Response>{
   const id="reply-"+await sha(JSON.stringify([w,p.id,p.email,inbound.id,subject,text]));
   const reserved=await db.begin(async sql=>{
     const live=(await sql.unsafe("SELECT status,email FROM os_prospects WHERE workspace_id=$1 AND id=$2 FOR UPDATE",[w,p.id]))[0];
-    if(!live||relationshipClosed(live)||live.email!==p.email)return false;
+    if(!live||relationshipClosed(live)||live.email!==p.email||live.status==='needs_review')return false;
+    const unresolved=await sql.unsafe("SELECT id FROM os_messages WHERE workspace_id=$1 AND prospect_id=$2 AND direction='outbound' AND status IN ('queued','unknown') LIMIT 1",[w,p.id]);
+    if(unresolved.length)return false;
     const latest=(await sql.unsafe("SELECT id FROM os_messages WHERE workspace_id=$1 AND prospect_id=$2 AND direction='inbound' ORDER BY created_at DESC,id DESC LIMIT 1",[w,p.id]))[0];
     if(latest?.id!==inbound.id)return false;
     const added=await sql.unsafe("INSERT INTO os_messages(id,workspace_id,prospect_id,subject,body,direction,kind,status) VALUES($1,$2,$3,$4,$5,'outbound','reply','queued') ON CONFLICT DO NOTHING RETURNING id",[id,w,p.id,subject,text]);
     return added.length>0;
   });
   if(!reserved)return fail("Relationship or thread changed, or the same reply already exists; reconcile before sending.",409);
+  const current=await loadRelationshipContext(db,w,p.id);
+  if(!current||current.routing_state==="CLOSED_HISTORY_ONLY"||current.relationship.status==="needs_review"||current.relationship.email!==p.email||current.history.find((m:any)=>m.direction==="inbound")?.id!==inbound.id){
+    await db.unsafe("UPDATE os_messages SET status='cancelled' WHERE id=$1 AND workspace_id=$2 AND status='queued'",[id,w]);
+    return fail("Relationship or thread changed; reload original context.",409);
+  }
   try{
     const r=await fetch("https://api.resend.com/emails",{method:"POST",headers:{"authorization":"Bearer "+mail.key,"content-type":"application/json","Idempotency-Key":id},body:JSON.stringify({from:mail.from,to:[p.email],subject,text}),signal:AbortSignal.timeout(12000)});
     const result=await r.json().catch(()=>({})) as any;
