@@ -12,6 +12,8 @@ import { PRIVACY_PAGE, TERMS_PAGE } from "./marketing.ts";
 import { PUBLIC_NEXT } from "./public-next.ts";
 import { initFieldOps, handleFieldOps, loadRelationshipContext } from "./fieldops.ts";
 import { initIntelligence, discoverSec, storeDiscovery, listIntelligence } from "./intelligence.ts";
+import { readPublicSignals,leadResults,salesRecommendation,discoverLei } from "./commercial-agents.ts";
+import { agentProductPage } from "./agent-product-page.ts";
 
 const db=postgres(Bun.env.DATABASE_URL||"",{max:7,connect_timeout:10,idle_timeout:15});
 const PORT=Number(Bun.env.PORT||8080);
@@ -409,6 +411,7 @@ async function handler(req:Request):Promise<Response>{
   "referrer-policy":"strict-origin-when-cross-origin",
  }});
  if((path==="/"||path==="/playbook")&&method==="GET")return publicHtml(PUBLIC_NEXT);
+ if((path==="/lead-agent"||path==="/sales-agent")&&method==="GET")return publicHtml(agentProductPage(path==="/lead-agent"?"lead":"sales"));
  if(path==="/privacy"&&method==="GET")return publicHtml(PRIVACY_PAGE);
  if(path==="/terms"&&method==="GET")return publicHtml(TERMS_PAGE);
  if(path==="/robots.txt"&&method==="GET")return new Response("User-agent: *\nAllow: /\nDisallow: /app\nDisallow: /api/\nSitemap: "+url.origin+"/sitemap.xml\n",{headers:{"content-type":"text/plain; charset=utf-8"}});
@@ -597,6 +600,23 @@ async function handler(req:Request):Promise<Response>{
   if(!changed.length)return fail("Prospect not found",404);
   await event(w,"pipeline","Contact stage updated: "+b.status);
   return J({ok:true});
+ }
+ if(api==="lead-agent/discover"&&method==="POST"){
+  const b=await readJson(req),domain=trim(b.domain,400),objective=trim(b.objective,1400);
+  if(!domain&&!objective)return fail("Enter a domain or commercial objective");
+  let profile:any=null;const errors:string[]=[];
+  if(domain){try{const page=await crawl(domain);profile={domain:page.domain,source_url:page.url,offer:page.description||page.headline||page.title,observed_at:new Date().toISOString()}}catch{errors.push("CUSTOMER_WEBSITE_UNAVAILABLE")}}
+  const offer=objective||profile?.offer||"";
+  if(!offer)return fail("No offering could be extracted; enter a short objective.");
+  const [publicSignals,registry,lei]=await Promise.all([readPublicSignals().catch(()=>{errors.push("PUBLIC_SIGNALS_UNAVAILABLE");return []}),Bun.env.SEC_RESEARCH_USER_AGENT?discoverSec(50,Bun.env.SEC_RESEARCH_USER_AGENT,fetch,offer).then(r=>r.companies).catch(()=>{errors.push("REGISTRY_UNAVAILABLE");return []}):Promise.resolve([]),discoverLei(offer.split(/\s+/).filter(t=>t.length>=4).slice(0,1).join(" ")).catch(()=>{errors.push("GLEIF_UNAVAILABLE");return []})]);
+  if(!Bun.env.SEC_RESEARCH_USER_AGENT)errors.push("REGISTRY_NOT_CONFIGURED");
+  return J({...leadResults(offer,publicSignals,[...registry,...lei],profile),source_errors:errors});
+ }
+ if(api==="sales-agent/recommend"&&method==="POST"){
+  const b=await readJson(req),lead=(await db.unsafe("SELECT * FROM os_prospects WHERE workspace_id=$1 AND id=$2",[w,trim(b.prospect_id,80)]))[0];
+  if(!lead)return fail("Contact not found",404);
+  const context=await loadRelationshipContext(db,w,lead.id);
+  return J(salesRecommendation(lead,trim(b.offer,800),trim(b.scope,800),b.price??null,trim(b.currency,3)||"USD",context?.history||[]));
  }
  if(api==="intelligence/companies"&&method==="GET"){
   if(!session.saved)return fail("Saved workspace required",403);
