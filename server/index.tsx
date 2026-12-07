@@ -12,7 +12,7 @@ import { PRIVACY_PAGE, TERMS_PAGE } from "./marketing.ts";
 import { PUBLIC_NEXT } from "./public-next.ts";
 import { initFieldOps, handleFieldOps, loadRelationshipContext } from "./fieldops.ts";
 import { initIntelligence, discoverSec, storeDiscovery, listIntelligence } from "./intelligence.ts";
-import { readPublicSignals,leadResults,salesRecommendation } from "./commercial-agents.ts";
+import { readPublicSignals,leadResults,salesRecommendation,discoverLei } from "./commercial-agents.ts";
 import { agentProductPage } from "./agent-product-page.ts";
 
 const db=postgres(Bun.env.DATABASE_URL||"",{max:7,connect_timeout:10,idle_timeout:15});
@@ -608,9 +608,9 @@ async function handler(req:Request):Promise<Response>{
   if(domain){try{const page=await crawl(domain);profile={domain:page.domain,source_url:page.url,offer:page.description||page.headline||page.title,observed_at:new Date().toISOString()}}catch{errors.push("CUSTOMER_WEBSITE_UNAVAILABLE")}}
   const offer=objective||profile?.offer||"";
   if(!offer)return fail("No offering could be extracted; enter a short objective.");
-  const [publicSignals,registry]=await Promise.all([readPublicSignals().catch(()=>{errors.push("PUBLIC_SIGNALS_UNAVAILABLE");return []}),Bun.env.SEC_RESEARCH_USER_AGENT?discoverSec(50,Bun.env.SEC_RESEARCH_USER_AGENT,fetch,offer).then(r=>r.companies).catch(()=>{errors.push("REGISTRY_UNAVAILABLE");return []}):Promise.resolve([])]);
+  const [publicSignals,registry,lei]=await Promise.all([readPublicSignals().catch(()=>{errors.push("PUBLIC_SIGNALS_UNAVAILABLE");return []}),Bun.env.SEC_RESEARCH_USER_AGENT?discoverSec(50,Bun.env.SEC_RESEARCH_USER_AGENT,fetch,offer).then(r=>r.companies).catch(()=>{errors.push("REGISTRY_UNAVAILABLE");return []}):Promise.resolve([]),discoverLei(offer.split(/\s+/).filter(t=>t.length>=4).slice(0,1).join(" ")).catch(()=>{errors.push("GLEIF_UNAVAILABLE");return []})]);
   if(!Bun.env.SEC_RESEARCH_USER_AGENT)errors.push("REGISTRY_NOT_CONFIGURED");
-  return J({...leadResults(offer,publicSignals,registry,profile),source_errors:errors});
+  return J({...leadResults(offer,publicSignals,[...registry,...lei],profile),source_errors:errors});
  }
  if(api==="sales-agent/recommend"&&method==="POST"){
   const b=await readJson(req),lead=(await db.unsafe("SELECT * FROM os_prospects WHERE workspace_id=$1 AND id=$2",[w,trim(b.prospect_id,80)]))[0];
