@@ -1,5 +1,5 @@
 import {test,expect} from "bun:test";
-import {identityMatch,leadResults,salesRecommendation,readPublicSignals} from "../server/commercial-agents.ts";
+import {identityMatch,leadResults,salesRecommendation,readPublicSignals,discoverLei} from "../server/commercial-agents.ts";
 import {secCompanies} from "../server/intelligence.ts";
 import {agentProductPage} from "../server/agent-product-page.ts";
 test("registry searches full corpus, not initial slice",()=>{
@@ -26,4 +26,13 @@ test("customer price only and closed relationship produces no draft",()=>{
 test("independent product pages call actual workspace routes",()=>{
  expect(agentProductPage("lead")).toContain("lead-agent/discover");
  expect(agentProductPage("sales")).toContain("sales-agent/recommend");
+});
+
+test("GLEIF source projects only legal-entity identifiers and field provenance",async()=>{
+ const rows=await discoverLei("Siemens",async url=>{
+  expect(new URL(String(url)).searchParams.get("filter[entity.legalName]")).toBe("Siemens");
+  return Response.json({data:[{attributes:{lei:"529900ABCDEF12345678",entity:{legalName:{name:"Siemens Example"},legalAddress:{country:"DE"}},registration:{status:"ISSUED"}}}]});
+ });
+ expect(rows.length).toBe(1);expect(rows[0].identity).toBe("lei:529900ABCDEF12345678");
+ expect(rows[0].fields.every((f:any)=>f.license==="CC0")).toBe(true);
 });
