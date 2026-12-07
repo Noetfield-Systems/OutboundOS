@@ -22,9 +22,26 @@ export async function readPublicSignals(fetcher=fetch){
  if(d.schema!=="noetfield.stuck-signal-public.v1"||!Array.isArray(d.signals)||d.signals.length>4)throw Error("DISCOVERY_SOURCE_CONTRACT");
  return d.signals;
 }
+export async function discoverLei(query:string,fetcher=fetch){
+ const term=text(query,120);
+ if(!term)return [];
+ const u=new URL("https://api.gleif.org/api/v1/lei-records");u.searchParams.set("filter[entity.legalName]",term);u.searchParams.set("page[size]","15");
+ const r=await fetcher(u.href,{redirect:"error",signal:AbortSignal.timeout(8000),headers:{accept:"application/vnd.api+json"}});
+ if(!r.ok)throw Error("GLEIF_HTTP_"+r.status);
+ const d=await r.json() as any,observed_at=new Date().toISOString(),out=new Map();
+ if(!Array.isArray(d.data))throw Error("GLEIF_CONTRACT");
+ for(const row of d.data.slice(0,15)){
+  const a=row?.attributes,lei=a?.lei,company=text(a?.entity?.legalName?.name,220);
+  if(!/^[A-Z0-9]{20}$/.test(lei||"")||!company||a?.entity?.category==="SOLE_PROPRIETOR")continue;
+  const source_url="https://api.gleif.org/api/v1/lei-records/"+lei;
+  const fields=Object.entries({company,lei,country:a?.entity?.legalAddress?.country??null,registration_status:a?.registration?.status??null,last_update:a?.registration?.lastUpdateDate??null}).map(([field,value])=>({field,value,source_url,source_type:"official_global_lei_registry",observed_at,verification:"source_reported",license:"CC0"}));
+  out.set(lei,{identity:"lei:"+lei,company,fields,source_url,observed_at});
+ }
+ return [...out.values()];
+}
 export function leadResults(offer:string,signals:any[],registry:any[],profile:any=null){
  const rows=signals.map(s=>({id:s.id,company:s.organization,identity:s.identity,stage:s.stage,fit_terms:overlap(offer,s.economic_relevance||""),evidence:s.evidence,counterevidence:s.counterevidence,freshness:s.freshness,verified_residual_pain:false,buyer_intent:"UNCONFIRMED",next_action:"Check current unresolved workflow and incumbent coverage before proposing work."}));
- for(const c of registry){const fit=overlap(offer,c.company);if(!fit.length)continue;rows.push({id:c.identity,company:c.company,identity:{status:"REGISTRY_ID_OBSERVED",cik:c.identity},stage:"IDENTITY_CONTEXT",fit_terms:fit,evidence:c.fields,counterevidence:[],freshness:c.observed_at,verified_residual_pain:false,buyer_intent:"UNCONFIRMED",next_action:"Find a current first-party operational problem; company name match alone is not economic exposure."});}
+ for(const c of registry){const fit=overlap(offer,c.company);if(!fit.length)continue;rows.push({id:c.identity,company:c.company,identity:{status:"REGISTRY_ID_OBSERVED",registry_identifier:c.identity},stage:"IDENTITY_CONTEXT",fit_terms:fit,evidence:c.fields,counterevidence:[],freshness:c.observed_at,verified_residual_pain:false,buyer_intent:"UNCONFIRMED",next_action:"Find a current first-party operational problem; company name match alone is not economic exposure."});}
  return {schema:"outbound.lead-agent.v1",offer,profile,results:rows.filter(r=>r.fit_terms.length>0).sort((a,b)=>b.fit_terms.length-a.fit_terms.length).slice(0,20),reviewed:rows.length,ranking_basis:"lexical relevance only; not calibrated buying probability",verified_pain_count:0,buyer_intent_count:0};
 }
 export function salesRecommendation(lead:any,offer:string,scope:string,price:unknown,currency:string,history:any[]=[]){
