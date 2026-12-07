@@ -14,6 +14,7 @@ import { initFieldOps, handleFieldOps, loadRelationshipContext } from "./fieldop
 import { initIntelligence, discoverSec, storeDiscovery, listIntelligence } from "./intelligence.ts";
 import { readPublicSignals,leadResults,salesRecommendation,discoverLei } from "./commercial-agents.ts";
 import { agentProductPage } from "./agent-product-page.ts";
+import { resolveCredential,legacyWebhookWorkspace } from "./provider-scope.ts";
 
 const db=postgres(Bun.env.DATABASE_URL||"",{max:7,connect_timeout:10,idle_timeout:15});
 const PORT=Number(Bun.env.PORT||8080);
@@ -194,9 +195,7 @@ async function decryptSecret(cipher:string,nonce:string) {
 }
 async function service(wid:string,providerName:string){
  const row=(await db.unsafe("SELECT cipher,nonce,config FROM os_integrations WHERE workspace_id=$1 AND provider=$2",[wid,providerName]))[0];
- const secret=row?await decryptSecret(row.cipher,row.nonce):"";
- const fallback:any={openai:Bun.env.OPENAI_API_KEY,apollo:Bun.env.APOLLO_API_KEY,resend:Bun.env.RESEND_API_KEY,webhook:Bun.env.RESEND_WEBHOOK_SECRET};
- return {key:secret||fallback[providerName]||"",from:row?.config?.mail_from||Bun.env.MAIL_FROM||""};
+ return resolveCredential(wid,providerName,row?{key:await decryptSecret(row.cipher,row.nonce),from:row.config?.mail_from}:null,Bun.env);
 }
 async function capabilities(wid:string){
  const [ai,apollo,resend,webhook]=await Promise.all(["openai","apollo","resend","webhook"].map(p=>service(wid,p)));
@@ -460,7 +459,8 @@ async function handler(req:Request):Promise<Response>{
   return new Response("<!doctype html><html lang='en'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Email preferences</title><body style='font:16px system-ui;padding:40px;max-width:480px;margin:auto'><h1>Unsubscribe from emails</h1><p>Confirm that you want to stop receiving these emails.</p><form method='POST'><button style='background:#6754cf;color:white;border:0;border-radius:9px;padding:13px 22px;font:inherit;cursor:pointer'>Confirm unsubscribe</button></form></body></html>",{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store"}});
  }
  if((path==="/webhooks/resend"||path.startsWith("/webhooks/resend/"))&&method==="POST"){
-  const inboundWorkspace=path.startsWith("/webhooks/resend/")?path.slice("/webhooks/resend/".length):"";
+  const inboundWorkspace=path.startsWith("/webhooks/resend/")?path.slice("/webhooks/resend/".length):legacyWebhookWorkspace(Bun.env);
+  if(!inboundWorkspace)return fail("Webhook workspace not configured",503);
   if(inboundWorkspace&&!/^[a-f0-9-]{36}$/.test(inboundWorkspace))return fail("Invalid workspace",404);
   const webhook=await service(inboundWorkspace,"webhook");
   if(!webhook.key)return fail("Webhook not configured",503);
@@ -470,7 +470,7 @@ async function handler(req:Request):Promise<Response>{
   const scopedId=webhookEventId(inboundWorkspace||"global",id);
   const fresh=await db.unsafe("INSERT INTO os_webhook_events(id,type) VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING id",[scopedId,kind]);
   if(!fresh.length)return J({ok:true,duplicate:true});
-  const match=emailId?(inboundWorkspace?await db.unsafe("SELECT * FROM os_messages WHERE provider_id=$1 AND workspace_id=$2 LIMIT 1",[emailId,inboundWorkspace]):await db.unsafe("SELECT * FROM os_messages WHERE provider_id=$1 LIMIT 1",[emailId])):[];
+  const match=emailId?await db.unsafe("SELECT * FROM os_messages WHERE provider_id=$1 AND workspace_id=$2 LIMIT 1",[emailId,inboundWorkspace]):[];
   if(kind==="email.delivered"&&match.length)await db.unsafe("UPDATE os_messages SET status='delivered' WHERE id=$1",[match[0].id]);
   if((kind==="email.bounced"||kind==="email.complained")&&match.length){
    await db.unsafe("UPDATE os_messages SET status=$2 WHERE id=$1",[match[0].id,kind==="email.bounced"?"bounced":"complained"]);
@@ -480,9 +480,9 @@ async function handler(req:Request):Promise<Response>{
   if(kind==="email.received"&&emailId){
    const sender=trim(data.from,250).match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i)?.[0]?.toLowerCase()||"";
    let rawText="";
-   if((inboundWorkspace?await service(inboundWorkspace,"resend"):await service("","resend")).key)try{const activeMail=await service(inboundWorkspace,"resend");const reply=await fetch("https://api.resend.com/emails/receiving/"+encodeURIComponent(emailId),{headers:{"authorization":"Bearer "+activeMail.key},signal:AbortSignal.timeout(8500)});if(reply.ok)rawText=trim(((await reply.json()) as any).text,6500);}catch{}
-   const possible=inboundWorkspace?await db.unsafe("SELECT * FROM os_prospects WHERE workspace_id=$2 AND email=$1 AND status IN ('contacted','sending','replied','lost','unsubscribed') ORDER BY sent_at DESC LIMIT 10",[sender,inboundWorkspace]):await db.unsafe("SELECT * FROM os_prospects WHERE email=$1 AND status IN ('contacted','sending','replied','lost','unsubscribed') ORDER BY sent_at DESC LIMIT 10",[sender]);
-   if(!inboundWorkspace&&possible.length!==1)return J({ok:true,unmatched:true});
+   if((await service(inboundWorkspace,"resend")).key)try{const activeMail=await service(inboundWorkspace,"resend");const reply=await fetch("https://api.resend.com/emails/receiving/"+encodeURIComponent(emailId),{headers:{"authorization":"Bearer "+activeMail.key},signal:AbortSignal.timeout(8500)});if(reply.ok)rawText=trim(((await reply.json()) as any).text,6500);}catch{}
+   const possible=await db.unsafe("SELECT * FROM os_prospects WHERE workspace_id=$2 AND lower(email)=$1 AND status IN ('contacted','sending','replied','lost','unsubscribed') ORDER BY sent_at DESC LIMIT 10",[sender,inboundWorkspace]);
+   if(possible.length!==1)return J({ok:true,unmatched:true});
    for(const prospect of possible){
     const earlier=await db.unsafe("SELECT * FROM os_messages WHERE workspace_id=$1 AND prospect_id=$2 AND direction='outbound' ORDER BY created_at DESC LIMIT 1",[prospect.workspace_id,prospect.id]);
     if(!earlier.length)continue;
