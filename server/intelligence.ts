@@ -3,11 +3,13 @@ import { createHash } from "node:crypto";
 const digest=(x:unknown)=>createHash("sha256").update(JSON.stringify(x)).digest("hex");
 const SEC="https://www.sec.gov/files/company_tickers.json";
 const clean=(x:unknown,n:number)=>typeof x==="string"?x.trim().slice(0,n):"";
-export function secCompanies(raw:unknown,limit=100,observedAt=new Date().toISOString()){
+export function secCompanies(raw:unknown,limit=100,observedAt=new Date().toISOString(),query=""){
  if(!raw||typeof raw!=="object"||!Number.isFinite(Date.parse(observedAt)))throw Error("INVALID_SEC_DATA");
  const out=new Map<string,any>();
+ const terms=query.toLowerCase().match(/[a-z0-9]{3,}/g)||[];
  for(const v of Object.values(raw as Record<string,any>)){
   if(!v||!Number.isSafeInteger(v.cik_str)||v.cik_str<=0||!clean(v.title,220))continue;
+  if(terms.length&&!terms.some(t=>clean(v.title,220).toLowerCase().split(/[^a-z0-9]+/).includes(t)))continue;
   const cik=String(v.cik_str).padStart(10,"0"),id="sec:cik:"+cik;
   if(out.has(id))continue;
   const fields=Object.entries({company:clean(v.title,220),ticker:clean(v.ticker,30),cik}).map(([field,value])=>({field,value,source_url:SEC,source_type:"official_public_registry",observed_at:observedAt,verification:"source_reported"}));
@@ -16,13 +18,13 @@ export function secCompanies(raw:unknown,limit=100,observedAt=new Date().toISOSt
  }
  return [...out.values()];
 }
-export async function discoverSec(limit:number,userAgent:string,fetcher:typeof fetch=fetch){
+export async function discoverSec(limit:number,userAgent:string,fetcher:typeof fetch=fetch,query=""){
  if(!userAgent||!userAgent.includes("@"))throw Error("SEC_CONTACT_USER_AGENT_REQUIRED");
  const res=await fetcher(SEC,{headers:{"User-Agent":userAgent,"Accept":"application/json"},redirect:"error",signal:AbortSignal.timeout(15000)});
  if(!res.ok)throw Error("SEC_HTTP_"+res.status);
  const raw=await res.text();
  if(raw.length>10_000_000)throw Error("SEC_RESPONSE_TOO_LARGE");
- const observedAt=new Date().toISOString(),companies=secCompanies(JSON.parse(raw),limit,observedAt);
+ const observedAt=new Date().toISOString(),companies=secCompanies(JSON.parse(raw),limit,observedAt,query);
  return {companies,source_url:SEC,observed_at:observedAt,source_digest:digest(raw),provider_fee_usd:0,cost_basis:"provider_fee_only"};
 }
 export async function initIntelligence(db:any){
