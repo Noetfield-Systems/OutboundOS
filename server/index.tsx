@@ -11,6 +11,7 @@ import { eligibleForSend,sendableCampaign,dailyCapacity,webhookEventId,boundedBo
 import { PRIVACY_PAGE, TERMS_PAGE } from "./marketing.ts";
 import { PUBLIC_NEXT } from "./public-next.ts";
 import { initFieldOps, handleFieldOps, loadRelationshipContext } from "./fieldops.ts";
+import { initIntelligence, discoverSec, storeDiscovery, listIntelligence } from "./intelligence.ts";
 
 const db=postgres(Bun.env.DATABASE_URL||"",{max:7,connect_timeout:10,idle_timeout:15});
 const PORT=Number(Bun.env.PORT||8080);
@@ -67,6 +68,7 @@ const migration=(async()=>{
  await db.unsafe("CREATE TABLE IF NOT EXISTS os_webhook_events (id TEXT PRIMARY KEY, type TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())");
  await initBridge(db);
  await initFieldOps(db);
+ await initIntelligence(db);
  await db.unsafe("CREATE TABLE IF NOT EXISTS os_missions (workspace_id TEXT NOT NULL, idempotency_key TEXT NOT NULL, work_packet_id TEXT NOT NULL, campaign_id TEXT NOT NULL, receipt_id TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY(workspace_id,idempotency_key))");
  console.log("OUTBOUND_V2_SCHEMA_OK");
 })();
@@ -595,6 +597,17 @@ async function handler(req:Request):Promise<Response>{
   if(!changed.length)return fail("Prospect not found",404);
   await event(w,"pipeline","Contact stage updated: "+b.status);
   return J({ok:true});
+ }
+ if(api==="intelligence/companies"&&method==="GET"){
+  if(!session.saved)return fail("Saved workspace required",403);
+  return J({companies:await listIntelligence(db,w)});
+ }
+ if(api==="intelligence/discover-sec"&&method==="POST"){
+  if(!session.saved)return fail("Saved workspace required",403);
+  const b=await readJson(req),limit=Number(b.limit??100);
+  if(!Number.isInteger(limit)||limit<1||limit>100)return fail("Limit must be 1–100");
+  const receipt=await discoverSec(limit,Bun.env.SEC_RESEARCH_USER_AGENT||"");
+  return J(await storeDiscovery(db,w,receipt));
  }
  if(api==="discover"&&method==="POST"){
   const b=await readJson(req);
