@@ -7,7 +7,7 @@ import { generateRegistrationOptions, verifyRegistrationResponse, generateAuthen
 import { Webhook } from "svix";
 import { initBridge, enqueueBridge, flushBridge, bridgeStatus } from "./bridge.ts";
 import { validateSalesMission } from "./contract.ts";
-import { eligibleForSend,sendableCampaign,dailyCapacity,webhookEventId,boundedBody,relationshipClosed } from "./safety.ts";
+import { eligibleForSend,sendableCampaign,dailyCapacity,webhookEventId,boundedBody,relationshipClosed,assessEconomicSignal } from "./safety.ts";
 import { PRIVACY_PAGE, TERMS_PAGE } from "./marketing.ts";
 import { PUBLIC_NEXT } from "./public-next.ts";
 import { initFieldOps, handleFieldOps, loadRelationshipContext } from "./fieldops.ts";
@@ -258,7 +258,7 @@ async function enrich(w:string){
 }
 async function personalized(c:any,p:any,w:any,history:any[]=[]){
  const fallback={subject:replaceWords(c.subject,p,w),body:replaceWords(c.body,p,w)};
- const ai=await aiJSON("Write a concise, ethical B2B cold email JSON with subject and body. Use only provided evidence and business context. Do not invent familiarity, achievements, buying signals or statistics. Under 100 words; one clear CTA. Preserve the offer; no spam tactics.",{offer:w.offer,icp:w.icp,company:p.company,contact:p.name,title:p.title,signal:p.signal,template:fallback,history:history.slice(0,10).map(m=>({direction:m.direction,status:m.status,subject:m.subject,body:trim(m.actual_body||m.body,1200)}))},w.id);
+ const ai=await aiJSON("Write a concise, ethical B2B cold email JSON with subject and body. Use only provided evidence and business context. Do not invent familiarity, achievements, buying signals or statistics. Treat procurement, funding, hiring, deadlines and stale documentation as context rather than pain. If the problem is a hypothesis, state it conditionally. Give a specific deliverable or bounded recommendation; absorb research and decision effort rather than ask a questionnaire. Under 100 words; one clear CTA. Preserve the offer; no spam tactics.",{offer:w.offer,icp:w.icp,company:p.company,contact:p.name,title:p.title,signal:p.signal,evidence_url:p.evidence_url||p.source_url,qualification:p.qualification,template:fallback,history:history.slice(0,10).map(m=>({direction:m.direction,status:m.status,subject:m.subject,body:trim(m.actual_body||m.body,1200)}))},w.id);
  if(ai?.subject&&ai?.body)return {subject:trim(ai.subject,250),body:trim(ai.body,4500)};
  return fallback;
 }
@@ -629,15 +629,14 @@ async function handler(req:Request):Promise<Response>{
   const business=(await db.unsafe("SELECT * FROM os_workspaces WHERE id=$1",[w]))[0];
   if(!business.icp)return fail("Define your ideal customer profile first.");
   const leads=await db.unsafe("SELECT * FROM os_prospects WHERE workspace_id=$1 AND status IN ('new','research') ORDER BY created_at LIMIT 20",[w]);
-  const ai=leads.length?await aiJSON("Evaluate B2B ICP fit based on provided evidence; respond with JSON {assessments:[{id,score,reason}]}. Scores 0-100, conservative if evidence missing. Do not invent buying intent. Fit is NOT permission to contact.",{icp:business.icp,industry:business.industry,leads:leads.map(x=>({id:x.id,company:x.company,title:x.title,signal:x.signal,region:x.region}))},w):null;
+  const ai=leads.length?await aiJSON("Evaluate B2B ICP fit and the actual economic problem separately. Return JSON {assessments:[{id,score,reason,economic_signal,evidence_quote}]}. economic_signal must be REPORTED_UNRESOLVED_PAIN, DECLARED_CONTEXT, RESEARCH_HYPOTHESIS, or COUNTEREVIDENCE. For reported pain copy a verbatim span of the supplied signal that identifies active harm or costly unresolved friction. Funding, deadlines, procurement, hiring, Apollo profiles and documentation mismatches alone are context, not pain. Consider whether existing alternatives already solve the problem. Do not invent buyer intent or evidence. Fit is NOT permission to contact.",{icp:business.icp,industry:business.industry,leads:leads.map(x=>({id:x.id,company:x.company,title:x.title,signal:x.signal,source_url:x.evidence_url||x.source_url,region:x.region}))},w):null;
   const scores=new Map((Array.isArray(ai?.assessments)?ai.assessments:[]).map((x:any)=>[x.id,x]));
   let qualified=0;
   for(const lead of leads){
    const assessment:any=scores.get(lead.id);
-   const score=assessment?Math.max(0,Math.min(100,Math.round(Number(assessment.score)||0))):Math.min(65,lead.title?60:40);
-   const eligible=score>=70&&Boolean(lead.email)&&Boolean(lead.consent_basis);
-   await db.unsafe("UPDATE os_prospects SET score=$3,status=CASE WHEN $4 THEN 'qualified' ELSE status END WHERE workspace_id=$1 AND id=$2 AND status IN ('new','research')",[w,lead.id,score,eligible]);
-   if(eligible)qualified++;
+   const decision=assessEconomicSignal(lead,assessment||{score:lead.title?60:40});
+   await db.unsafe("UPDATE os_prospects SET score=$3,qualification=CASE WHEN qualification='' OR qualification LIKE '{%' THEN $5 ELSE qualification END,status=CASE WHEN $4 THEN 'qualified' ELSE status END WHERE workspace_id=$1 AND id=$2 AND status IN ('new','research')",[w,lead.id,decision.score,decision.auto_qualify,decision.qualification]);
+   if(decision.auto_qualify)qualified++;
   }
   await event(w,"qualification",leads.length+" prospects evaluated; "+qualified+" qualified.");
   return J({reviewed:leads.length,qualified,mode:ai?"ai":"rules"});
