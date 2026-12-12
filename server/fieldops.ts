@@ -236,11 +236,21 @@ export async function handleFieldOps(req:Request,db:DB,w:string,api:string,parse
       if(match!==null&&(!Number.isInteger(match)||match<0||match>100)){invalid++;continue}
       const actionAt=iso(c.next_action_at);
       if(c.next_action_at&&!actionAt){invalid++;continue}
+      let economicDecision:any=null;
+      if(clean(c.next_action,400)||c.next_action_at){
+        const checked=validateFounderAttentionDecision(c.economic_decision);
+        if(!checked.ok){invalid++;continue}
+        economicDecision=checked.value;
+      }
       const campaign=clean(c.campaign_id,80);
       if(campaign&&!(await db.unsafe("SELECT 1 FROM os_campaigns WHERE workspace_id=$1 AND id=$2",[w,campaign])).length){invalid++;continue}
       const inserted=await db.unsafe("INSERT INTO os_prospects(id,workspace_id,company,name,email,title,source,source_url,signal,consent_basis,status,score,unsub_token,owner,next_action,next_action_at,match_quality,channel,campaign_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'new',50,$11,$12,$13,$14,$15,$16,$17) ON CONFLICT DO NOTHING RETURNING id",
       [id(),w,company||name,name,email||null,clean(c.title,150),clean(c.source,80)||"csv-import",validUrl(c.source_url),clean(c.signal,600),clean(c.consent_basis,850),id(),clean(c.owner,120)||"Founder",clean(c.next_action,400),actionAt,match,validChannel(clean(c.channel,35)),campaign]);
-      if(inserted.length)added++;else duplicate++;
+      if(inserted.length){
+        added++;
+        if(economicDecision)await evidence(db,w,inserted[0].id,campaign,"","economic_followup_decision",
+          JSON.stringify(economicDecision),"founder_economic_decision",economicDecision.new_material_evidence_ref,"self_reported");
+      }else duplicate++;
     }
     await audit(db,w,"fa_bulk_import","ورود CSV: "+added+" ثبت‌شده، "+duplicate+" تکراری، "+invalid+" نامعتبر.");
     return reply({ok:true,added,duplicate,invalid,total:rows.length});
@@ -303,10 +313,15 @@ export async function handleFieldOps(req:Request,db:DB,w:string,api:string,parse
     return reply({ok:true,id:pid},201);
   }
   if(resource==="contacts"&&resourceId&&method==="PATCH"){
-    const b=await parse(req),found=await db.unsafe("SELECT id,status,campaign_id FROM os_prospects WHERE workspace_id=$1 AND id=$2",[w,resourceId]);
+    const b=await parse(req),found=await db.unsafe("SELECT id,status,campaign_id,next_action,next_action_at,handoff_to,handoff_type FROM os_prospects WHERE workspace_id=$1 AND id=$2",[w,resourceId]);
     if(!found.length)return error("مخاطب پیدا نشد.",404);
     if(relationshipClosed(found[0])&&(b.status&&b.status!==found[0].status||b.next_action||b.next_action_at||b.handoff_to||b.email||b.consent_basis))return error("رابطه بسته است؛ سابقه محفوظ است.",409);
-    const taskRequested=Boolean(clean(b.next_action,400)||b.next_action_at||clean(b.handoff_to,120)||clean(b.handoff_type,30)&&clean(b.handoff_type,30)!=="none");
+    const taskRequested=Boolean(
+      (clean(b.next_action,400)&&clean(b.next_action,400)!==String(found[0].next_action||""))||
+      (b.next_action_at&&iso(b.next_action_at)!==(found[0].next_action_at?new Date(found[0].next_action_at).toISOString():null))||
+      (clean(b.handoff_to,120)&&clean(b.handoff_to,120)!==String(found[0].handoff_to||""))||
+      (clean(b.handoff_type,30)&&clean(b.handoff_type,30)!==String(found[0].handoff_type||"none"))
+    );
     let economicDecision:any=null;
     if(taskRequested){
       const checked=validateFounderAttentionDecision(b.economic_decision);
