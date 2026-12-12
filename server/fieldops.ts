@@ -167,6 +167,12 @@ export async function handleFieldOps(req:Request,db:DB,w:string,api:string,parse
   if(resource==="actions"&&resourceId==="complete"&&method==="POST"){
     const b=await parse(req),pid=clean(b.prospect_id,80),next=clean(b.next_action,400),nextAt=iso(b.next_action_at);
     if(b.next_action_at&&!nextAt)return error("زمان پیگیری بعدی معتبر نیست.");
+    let economicDecision:any=null;
+    if(next){
+      const checked=validateFounderAttentionDecision(b.economic_decision);
+      if(!checked.ok)return error("برای اقدام بعدی، تصمیم تازه و مستند Founder لازم است: "+checked.reason,422);
+      economicDecision=checked.value;
+    }
     const expected=clean(b.expected_action,400),expectedDate=iso(b.expected_due_at);
     let completed:any=null;
     await db.begin(async (tx:any)=>{
@@ -188,6 +194,8 @@ export async function handleFieldOps(req:Request,db:DB,w:string,api:string,parse
       if(msg==="ACTION_CHANGED")throw Object.assign(new Error("این اقدام هم‌زمان تغییر کرده؛ پرونده را تازه‌سازی کنید."),{safeStatus:409});
       throw e;
     });
+    if(economicDecision)await evidence(db,w,pid,"","","economic_followup_decision",
+      JSON.stringify(economicDecision),"founder_economic_decision",economicDecision.new_material_evidence_ref,"self_reported");
     await audit(db,w,"fa_action_done","اقدام واقعی تکمیل شد؛ اقدام بعدی: "+(next||"تعیین نشده"));
     return reply({ok:true,...completed});
   }
