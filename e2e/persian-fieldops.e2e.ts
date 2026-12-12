@@ -1,3 +1,19 @@
+async function fillFounderDecision(form:any){
+ await form.locator('details[data-founder-decision] summary').click();
+ await form.locator('[name="economic_actor_role"]').selectOption('BUYER');
+ await form.locator('[name="economic_classification"]').selectOption('QUALIFIED_BUYER');
+ await form.locator('[name="economic_money_value_direction"]').selectOption('COUNTERPARTY_TO_COMPANY');
+ await form.locator('[name="economic_new_material_evidence_ref"]').fill('e2e:synthetic-buyer-request-001');
+ await form.locator('[name="economic_new_material_evidence_summary"]').fill('Synthetic buyer request used only for regression testing.');
+ await form.locator('[name="economic_decision_or_deadline"]').fill('Synthetic buyer decision deadline for regression.');
+ await form.locator('[name="economic_decision_authority"]').fill('Synthetic decision owner explicitly stated in test fixture.');
+ await form.locator('[name="economic_incremental_value_basis"]').fill('Tested action can advance the synthetic buyer decision.');
+ await form.locator('[name="economic_credible_outcome_delta"]').fill('Without the test action, the fixture remains unadvanced.');
+ await form.locator('[name="economic_attention_minutes"]').fill('10');
+ await form.locator('[name="economic_no_action_comparison"]').fill('NO_ACTION would not advance this synthetic test case.');
+ await form.locator('[name="economic_stop_condition"]').fill('Stop after the single synthetic action or rejection.');
+}
+
 import { test, expect } from '@playwright/test';
 
 test('Persian pilot: real-data-only empty state and no admin barrier', async ({ page }) => {
@@ -30,6 +46,7 @@ test('Persian pilot: campaign → contact → draft → manual send → reply �
   await page.locator('#contactForm [name="source"]').fill('manual-e2e');
   await page.locator('#contactForm [name="signal"]').fill('Explicitly synthetic QA-only record');
   await page.locator('#contactForm [name="next_action"]').fill('Prepare first message');
+  await fillFounderDecision(page.locator('#contactForm'));
   await page.locator('#contactForm [name="campaign_id"]').selectOption({ index: 1 });
   await page.locator('#contactForm button[type="submit"]').click();
   await expect(page.locator('#drawerTitle')).toContainText('Synthetic Test Contact');
@@ -58,6 +75,7 @@ test('Persian pilot: campaign → contact → draft → manual send → reply �
   await page.locator('#handoffForm [name="handoff_type"]').selectOption('human');
   await page.locator('#handoffForm [name="handoff_to"]').fill('QA Human');
   await page.locator('#handoffForm [name="next_action"]').fill('Review QA-only outcome');
+  await fillFounderDecision(page.locator('#handoffForm'));
   const [handoffResponse]=await Promise.all([page.waitForResponse(r=>r.url().includes('/api/fa/handoff')),page.locator('#handoffForm button[type="submit"]').click()]);
   expect(handoffResponse.ok()).toBe(true);
   await expect.poll(async()=>{const r=await page.request.get('/api/fa/state');return (await r.json()).contacts[0].owner}).toBe('QA Human');
@@ -119,7 +137,8 @@ test('Owner decision survives stale replies, drafts, outcomes and agent handoff'
       return {status:r.status,data:await r.json()};
     };
     const campaign=await request('campaigns','POST',{name:'Decision regression',subject:'Fixture subject',body:'Fixture body for QA'});
-    const contact=await request('contacts','POST',{name:'QA only',company:'Fixture company',email:'closed-regression@example.net',source:'synthetic-fixture',next_action:'Prepare message',campaign_id:campaign.data.id});
+    const economic_decision={schema:'noetfield.founder-economic-attention-decision.v1',action:'ACT',actor_role:'BUYER',classification:'QUALIFIED_BUYER',money_value_direction:'COUNTERPARTY_TO_COMPANY',new_material_evidence_ref:'e2e:closed-fixture-buyer-request',new_material_evidence_summary:'Synthetic buyer request fixture.',decision_or_deadline:'Synthetic decision point.',decision_authority:'Fixture buyer decision authority.',incremental_value_basis:'One synthetic action advances regression fixture.',credible_outcome_delta:'Creates fixture record for closure test.',attention_minutes:5,no_action_comparison:'NO_ACTION would skip the explicit test setup.',stop_condition:'Close fixture immediately after setup.'};
+    const contact=await request('contacts','POST',{name:'QA only',company:'Fixture company',email:'closed-regression@example.net',source:'synthetic-fixture',next_action:'Prepare message',campaign_id:campaign.data.id,economic_decision});
     const pid=contact.data.id;
     const draft=await request('drafts','POST',{prospect_id:pid,campaign_id:campaign.data.id});
     const decision=await request('contacts/'+pid+'/decision','POST',{decision:'DO_NOT_REENGAGE',reason:'Founder closed synthetic recruitment after quoted fee',evidence_url:'https://example.net/fixture',expected_decision_id:null});
