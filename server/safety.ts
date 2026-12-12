@@ -35,3 +35,32 @@ export function assessEconomicSignal(lead:any,assessment:any){
  const category=status==="COUNTEREVIDENCE"?"COUNTEREVIDENCE":pain?"REPORTED_UNRESOLVED_PAIN":context.test(signal)?"DECLARED_CONTEXT":"RESEARCH_HYPOTHESIS";
  return {fit,score:pain?fit:Math.min(fit,40),category,source_bound:bound,source_verified:false,auto_qualify:pain&&fit>=70&&Boolean(lead.email)&&Boolean(String(lead.consent_basis??"").trim()),qualification:JSON.stringify({category,fit,evidence_quote:bound?quote:null,source_bound:bound,source_verified:false,buyer_confirmed:false})};
 }
+
+
+const FOUNDER_DECISION_ROLES = new Set([
+  "BUYER","VENDOR","SUPPLIER","PROCUREMENT_INTERMEDIARY","DELIVERY_CONTRACTOR",
+  "CHANNEL_PARTNER","INVESTOR","PLATFORM","ADMINISTRATIVE_COUNTERPARTY"
+]);
+const FOUNDER_DECISION_CLASSES = new Set([
+  "QUALIFIED_BUYER","ACTIVE_PROCUREMENT","AWARDED_OR_CONTRACTED",
+  "PARTNER_WITH_VERIFIED_ECONOMIC_PATH","INVESTOR_OR_CAPITAL_CHANNEL"
+]);
+const FOUNDER_DECISION_DIRECTIONS = new Set([
+  "COUNTERPARTY_TO_COMPANY","COMPANY_TO_COUNTERPARTY","MUTUAL_VALUE",
+  "THIRD_PARTY_FUNDED","CAPITAL_INBOUND","PROCUREMENT_OUTBOUND","UNKNOWN"
+]);
+
+export function validateFounderAttentionDecision(value:any){
+  if(!value||typeof value!=="object"||Array.isArray(value))return {ok:false,reason:"FOUNDER_DECISION_REQUIRED"};
+  if(value.schema!=="noetfield.founder-economic-attention-decision.v1")return {ok:false,reason:"FOUNDER_DECISION_SCHEMA_INVALID"};
+  if(value.action!=="ACT")return {ok:false,reason:"NO_ACTION_OR_WAIT_IS_NOT_A_FOLLOWUP"};
+  if(!FOUNDER_DECISION_ROLES.has(value.actor_role)||!FOUNDER_DECISION_CLASSES.has(value.classification)
+     ||!FOUNDER_DECISION_DIRECTIONS.has(value.money_value_direction))return {ok:false,reason:"ROLE_CLASSIFICATION_OR_VALUE_DIRECTION_INVALID"};
+  const fields=["new_material_evidence_ref","new_material_evidence_summary","decision_or_deadline",
+    "decision_authority","incremental_value_basis","credible_outcome_delta","no_action_comparison","stop_condition"];
+  for(const field of fields)if(typeof value[field]!=="string"||!value[field].trim()||value[field].trim().length>2000)
+    return {ok:false,reason:"MISSING_"+field.toUpperCase()};
+  if(!Number.isInteger(value.attention_minutes)||value.attention_minutes<1||value.attention_minutes>120)
+    return {ok:false,reason:"ATTENTION_MINUTES_INVALID"};
+  return {ok:true,value};
+}
