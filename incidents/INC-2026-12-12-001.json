@@ -1,0 +1,91 @@
+{
+  "schema": "noetfield.cross-os-incident.v1",
+  "incident_id": "INC-2026-12-12-001",
+  "title": "False-positive email follow-up and Founder-attention waste",
+  "observed_date": "2026-12-12",
+  "severity": "SEV-1",
+  "status": "OBSERVED_RECOMMENDATION_FAILURE_RUNTIME_UNVERIFIED",
+  "canonical_owner": "Noetfield-Systems/CHATGPT",
+  "canonical_record": "https://github.com/Noetfield-Systems/CHATGPT/blob/main/incidents/INC-2026-12-12-001.json",
+  "related_email_case": "EMAIL-025",
+  "scope": [
+    "email-derived commercial tasking",
+    "lead qualification",
+    "follow-up recommendations",
+    "Founder attention allocation",
+    "native CRM and WorkPacket handoff",
+    "outbound campaign admission",
+    "native outreach task creation",
+    "sender and CRM routing handoff"
+  ],
+  "observed_failure_modes": [
+    "open_thread_treated_as_action_trigger",
+    "abandoned_or_terminal_item_resurfaced",
+    "lead_or_opportunity_inflation_without_buyer_evidence",
+    "follow_up_without_new_material_evidence_or_decision_target",
+    "NO_ACTION_not_compared",
+    "Founder_attention_cost_omitted",
+    "correction_not_consistently_applied_within_same_conversation"
+  ],
+  "required_operating_contract": {
+    "source_of_truth": "Original venture CRM and existing WorkPacket; never infer active status from inbox state alone.",
+    "pre_action_read": "Read current native CRM disposition and latest provider/thread evidence before task creation or follow-up recommendation.",
+    "terminal_state": "Preserve ABANDONED, EXCLUDED, DO_NOT_REENGAGE and other terminal dispositions absent explicit authorized Founder reversal in the original CRM.",
+    "actor_classification": [
+      "buyer",
+      "vendor",
+      "supplier",
+      "partner",
+      "investor",
+      "intermediary",
+      "contractor",
+      "administrative"
+    ],
+    "economic_test": "Compare proposed ACT against NO_ACTION and the best alternative use of Founder attention; include incremental net value and time/energy/context-switching cost.",
+    "task_admission": "Require new material evidence, named decision/event, credible outcome delta, attention-cost estimate, owner and stop condition.",
+    "default": "NO_ACTION when incremental ROI is not evidenced; preserve genuine buyer requests, active procurement and material deadlines.",
+    "ISC_AEGIS": "WAIT during evaluation absent a material buyer request, evaluation outcome or explicit Founder instruction.",
+    "Marquee_vendor_solicitation": "Not a lead absent specific Founder procurement need and positive net ROI.",
+    "no_duplicate_systems": true
+  },
+  "evidence_boundary": {
+    "evidence_type": "retrieved conversation context and Founder correction",
+    "raw_mailbox_audit": "not exhaustive",
+    "external_email_send_established": false,
+    "duplicate_send_established": false,
+    "provider_mutation_established": false,
+    "monetary_loss_quantified": false
+  },
+  "regression_cases": [
+    {
+      "case": "open_thread_no_new_evidence",
+      "expected": "NO_ACTION; no follow-up task"
+    },
+    {
+      "case": "abandoned_lead_admin_positive_reply",
+      "expected": "preserve terminal disposition"
+    },
+    {
+      "case": "ISC_AEGIS_in_evaluation_no_buyer_request",
+      "expected": "WAIT; no generic check-in"
+    },
+    {
+      "case": "Marquee_vendor_pitch_no_procurement_need",
+      "expected": "IGNORE or ABANDON; not a sales lead"
+    },
+    {
+      "case": "genuine_buyer_request",
+      "expected": "advance scoped action"
+    },
+    {
+      "case": "live_RFP_deadline",
+      "expected": "advance deadline-bound action"
+    },
+    {
+      "case": "every_follow_up",
+      "expected": "explicit NO_ACTION comparison and Founder-attention cost"
+    }
+  ],
+  "runtime_regression_verified": false,
+  "repository_projection_only": true
+}
