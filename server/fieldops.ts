@@ -68,6 +68,7 @@ export async function initFieldOps(db:DB){
   ];
   for(const query of changes)await db.unsafe(query);
   await db.unsafe("CREATE TABLE IF NOT EXISTS os_field_evidence (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, prospect_id TEXT NOT NULL DEFAULT '', campaign_id TEXT NOT NULL DEFAULT '', message_id TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL, summary TEXT NOT NULL, source TEXT NOT NULL DEFAULT '', reference TEXT NOT NULL DEFAULT '', verification TEXT NOT NULL DEFAULT 'self_reported', created_at TIMESTAMPTZ NOT NULL DEFAULT now())");
+  await db.unsafe("ALTER TABLE os_field_evidence ADD COLUMN IF NOT EXISTS consumed_at TIMESTAMPTZ");
   await db.unsafe("CREATE INDEX IF NOT EXISTS os_field_evidence_workspace ON os_field_evidence(workspace_id,created_at DESC)");
   await db.unsafe("CREATE INDEX IF NOT EXISTS os_field_action_queue ON os_prospects(workspace_id,next_action_at) WHERE next_action_at IS NOT NULL");
   await db.unsafe("CREATE TABLE IF NOT EXISTS os_field_completed_actions (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, prospect_id TEXT NOT NULL, action_text TEXT NOT NULL, due_at TIMESTAMPTZ, next_action TEXT NOT NULL DEFAULT '', next_action_at TIMESTAMPTZ, actor TEXT NOT NULL DEFAULT 'Founder', completed_at TIMESTAMPTZ NOT NULL DEFAULT now())");
