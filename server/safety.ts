@@ -56,6 +56,22 @@ export function validateFounderAttentionDecision(value:any){
   if(value.action!=="ACT")return {ok:false,reason:"NO_ACTION_OR_WAIT_IS_NOT_A_FOLLOWUP"};
   if(!FOUNDER_DECISION_ROLES.has(value.actor_role)||!FOUNDER_DECISION_CLASSES.has(value.classification)
      ||!FOUNDER_DECISION_DIRECTIONS.has(value.money_value_direction))return {ok:false,reason:"ROLE_CLASSIFICATION_OR_VALUE_DIRECTION_INVALID"};
+  const roleClassValid = (() => {
+    const role=value.actor_role, kind=value.classification, direction=value.money_value_direction;
+    if(role==="BUYER")return ["QUALIFIED_BUYER","ACTIVE_PROCUREMENT","AWARDED_OR_CONTRACTED"].includes(kind)
+      && ["COUNTERPARTY_TO_COMPANY","THIRD_PARTY_FUNDED","MUTUAL_VALUE"].includes(direction);
+    if(role==="INVESTOR")return kind==="INVESTOR_OR_CAPITAL_CHANNEL"
+      && ["CAPITAL_INBOUND","COUNTERPARTY_TO_COMPANY"].includes(direction);
+    if(role==="CHANNEL_PARTNER")return kind==="PARTNER_WITH_VERIFIED_ECONOMIC_PATH"
+      && ["MUTUAL_VALUE","COUNTERPARTY_TO_COMPANY","THIRD_PARTY_FUNDED"].includes(direction);
+    if(["VENDOR","SUPPLIER","PROCUREMENT_INTERMEDIARY","DELIVERY_CONTRACTOR"].includes(role))
+      return ["ACTIVE_PROCUREMENT","AWARDED_OR_CONTRACTED"].includes(kind)
+        && ["COMPANY_TO_COUNTERPARTY","PROCUREMENT_OUTBOUND","MUTUAL_VALUE"].includes(direction);
+    if(role==="PLATFORM")return (kind==="ACTIVE_PROCUREMENT"&&["COMPANY_TO_COUNTERPARTY","PROCUREMENT_OUTBOUND"].includes(direction))
+      || (kind==="PARTNER_WITH_VERIFIED_ECONOMIC_PATH"&&direction==="MUTUAL_VALUE");
+    return false;
+  })();
+  if(!roleClassValid)return {ok:false,reason:"ACTOR_ROLE_DOES_NOT_MATCH_ECONOMIC_CLASSIFICATION_OR_VALUE_DIRECTION"};
   const fields=["new_material_evidence_ref","new_material_evidence_summary","decision_or_deadline",
     "decision_authority","incremental_value_basis","credible_outcome_delta","no_action_comparison","stop_condition"];
   for(const field of fields)if(typeof value[field]!=="string"||!value[field].trim()||value[field].trim().length>2000)
