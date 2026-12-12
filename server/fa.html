@@ -266,7 +266,36 @@ function notice(message){el('notice').hidden=false;el('notice').textContent=mess
 function toast(message,err){var n=el('toast');n.textContent=message;n.style.display='block';n.style.background=err?'#501e2c':'#1b3a35';clearTimeout(n._t);n._t=setTimeout(function(){n.style.display='none'},4800)}
 function inputDate(v){if(!v)return '';var d=new Date(v);if(!Number.isFinite(d.getTime()))return '';var p=function(x){return String(x).padStart(2,'0')};return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'T'+p(d.getHours())+':'+p(d.getMinutes())}
 function isoDate(v){return v?new Date(v).toISOString():null}
-function formObj(form){var out={};new FormData(form).forEach(function(v,k){out[k]=v});if(Object.prototype.hasOwnProperty.call(out,'next_action_at'))out.next_action_at=isoDate(out.next_action_at);if(Object.prototype.hasOwnProperty.call(out,'when_at'))out.when_at=isoDate(out.when_at);if(Object.prototype.hasOwnProperty.call(out,'occurred_at'))out.occurred_at=isoDate(out.occurred_at);return out}
+function formObj(form){
+ var out={};new FormData(form).forEach(function(v,k){out[k]=v});
+ var fields=['actor_role','classification','money_value_direction','new_material_evidence_ref','new_material_evidence_summary','decision_or_deadline','decision_authority','incremental_value_basis','credible_outcome_delta','attention_minutes','no_action_comparison','stop_condition'];
+ var supplied=fields.some(function(k){return String(out['economic_'+k]||'').trim()!==''});
+ if(supplied){
+  out.economic_decision={schema:'noetfield.founder-economic-attention-decision.v1',action:'ACT'};
+  fields.forEach(function(k){var v=out['economic_'+k];out.economic_decision[k]=k==='attention_minutes'?(v===''?null:Number(v)):String(v||'').trim();delete out['economic_'+k]});
+ }
+ if(Object.prototype.hasOwnProperty.call(out,'next_action_at'))out.next_action_at=isoDate(out.next_action_at);
+ if(Object.prototype.hasOwnProperty.call(out,'when_at'))out.when_at=isoDate(out.when_at);
+ if(Object.prototype.hasOwnProperty.call(out,'occurred_at'))out.occurred_at=isoDate(out.occurred_at);
+ return out;
+}
+function founderDecisionFields(){
+ return '<details class="wide" data-founder-decision><summary>تصمیم اقتصادی Founder برای این اقدام (فقط با شاهد جدید)</summary>'+
+ '<p class="form-note">اقدام، ارجاع یا پیگیری فقط با شاهد تازه، اختیار تصمیم‌گیری روشن، منفعت افزایشی و مقایسه صریح با NO_ACTION مجاز است. در غیر این صورت اقدام بعدی را خالی بگذارید.</p>'+
+ '<div class="formgrid">'+
+ '<label>نقش طرف مقابل<select name="economic_actor_role"><option value="">انتخاب نقش</option>'+opts({BUYER:'خریدار',VENDOR:'فروشنده',SUPPLIER:'تأمین‌کننده',PROCUREMENT_INTERMEDIARY:'واسطه خرید',DELIVERY_CONTRACTOR:'پیمانکار اجرا',CHANNEL_PARTNER:'شریک کانال',INVESTOR:'سرمایه‌گذار',PLATFORM:'پلتفرم',ADMINISTRATIVE_COUNTERPARTY:'طرف اداری'},'')+'</select></label>'+
+ '<label>طبقه‌بندی<select name="economic_classification"><option value="">انتخاب وضعیت</option>'+opts({QUALIFIED_BUYER:'خریدار واجد شرایط',ACTIVE_PROCUREMENT:'خرید فعال',AWARDED_OR_CONTRACTED:'برنده / قراردادشده',PARTNER_WITH_VERIFIED_ECONOMIC_PATH:'شریک با مسیر اقتصادی تأییدشده',INVESTOR_OR_CAPITAL_CHANNEL:'سرمایه‌گذار / کانال سرمایه'},'')+'</select></label>'+
+ '<label>جهت پول / ارزش<select name="economic_money_value_direction"><option value="">انتخاب جهت</option>'+opts({COUNTERPARTY_TO_COMPANY:'طرف مقابل به شرکت',COMPANY_TO_COUNTERPARTY:'شرکت به طرف مقابل',MUTUAL_VALUE:'ارزش متقابل',THIRD_PARTY_FUNDED:'پرداخت‌شده توسط ثالث',CAPITAL_INBOUND:'ورود سرمایه',PROCUREMENT_OUTBOUND:'خرید شرکت',UNKNOWN:'نامشخص'},'')+'</select></label>'+
+ '<label>ارجاع شاهد جدید<input name="economic_new_material_evidence_ref" placeholder="Gmail thread / buyer request / event ID"></label>'+
+ '<label class="wide">خلاصه شاهد جدید<textarea name="economic_new_material_evidence_summary" rows="2"></textarea></label>'+
+ '<label class="wide">تصمیم یا مهلت مشخص<textarea name="economic_decision_or_deadline" rows="2"></textarea></label>'+
+ '<label class="wide">اختیار تصمیم‌گیرنده<textarea name="economic_decision_authority" rows="2"></textarea></label>'+
+ '<label class="wide">مبنای منفعت افزایشی<textarea name="economic_incremental_value_basis" rows="2"></textarea></label>'+
+ '<label class="wide">تغییر نتیجه محتمل<textarea name="economic_credible_outcome_delta" rows="2"></textarea></label>'+
+ '<label>هزینه توجه Founder (دقیقه)<input name="economic_attention_minutes" type="number" min="1" max="120" step="1"></label>'+
+ '<label class="wide">مقایسه با NO_ACTION<textarea name="economic_no_action_comparison" rows="2"></textarea></label>'+
+ '<label class="wide">شرط توقف<textarea name="economic_stop_condition" rows="2"></textarea></label></div></details>';
+}
 async function api(path,method,body){
  var r=await fetch(path,{method:method||'GET',credentials:'same-origin',headers:body?{'content-type':'application/json'}:{},body:body?JSON.stringify(body):undefined});
  var raw=await r.text(),json={};try{json=JSON.parse(raw)}catch(e){}
@@ -402,8 +431,9 @@ function contactForm(){return '<form id="contactForm"><div class="formgrid">'+
  '<label class="wide">نشانه تناسب / دلیل انتخاب <textarea name="signal" rows="2" placeholder="چه شاهدی نشان می‌دهد مخاطب مناسب است؟"></textarea></label>'+
  '<label>اقدام بعدی <input name="next_action" placeholder="مثلاً ارسال پیام شخصی‌سازی‌شده"></label>'+
  '<label>موعد اقدام <input name="next_action_at" type="datetime-local"></label>'+
- '<label class="wide">مبنای تماس <input name="consent_basis" placeholder="برای ارسال ایمیل خودکار، مبنای معتبر لازم است"></label></div>'+
- '<div class="formactions"><button class="btn primary" type="submit">ثبت مخاطب واقعی</button></div></form>'}
+ '<label class="wide">مبنای تماس <input name="consent_basis" placeholder="برای ارسال ایمیل خودکار، مبنای معتبر لازم است"></label>'+
+ founderDecisionFields()+
+ '</div><div class="formactions"><button class="btn primary" type="submit">ثبت مخاطب واقعی</button></div></form>'}
 
 function contactFiltered(){
  var rows=data.contacts.filter(function(c){
@@ -541,9 +571,11 @@ function detailForm(c){
  '<label class="wide">اقدام بعدی<input name="next_action" value="'+esc(c.next_action||'')+'"></label>'+
  '<label>موعد پیگیری<input name="next_action_at" type="datetime-local" value="'+inputDate(c.next_action_at)+'"></label>'+
  '<label>لینک منبع<input name="source_url" type="url" value="'+esc(c.source_url||'')+'"></label>'+
- '<label class="wide">خلاصه پاسخ / وضعیت<textarea name="response_summary">'+esc(c.response_summary||'')+'</textarea></label></div>'+
- '<div class="formactions"><button class="btn primary" type="submit">ذخیره پرونده و اقدام بعدی</button></div></form>'
+ '<label class="wide">خلاصه پاسخ / وضعیت<textarea name="response_summary">'+esc(c.response_summary||'')+'</textarea></label>'+
+ founderDecisionFields()+
+ '</div><div class="formactions"><button class="btn primary" type="submit">ذخیره پرونده و اقدام بعدی</button></div></form>'
 }
+
 function contactActivity(c){
  var mm=data.messages.filter(function(m){return m.prospect_id===c.id}).slice().sort(function(a,b){return new Date(b.created_at)-new Date(a.created_at)});
  var ev=data.evidence.filter(function(e){return e.prospect_id===c.id}).slice(0,20);
@@ -608,9 +640,11 @@ function handoffPane(c){
  '<form id="handoffForm"><div class="formgrid"><label>نوع مسئول<select name="handoff_type"><option value="human">انسان</option><option value="agent">Agent موجود</option></select></label>'+
  '<label>شناسه / نام مسئول<input name="handoff_to" required value="'+esc(c.handoff_to||c.owner||'Founder')+'"></label>'+
  '<label class="wide">اقدام درخواستی<input name="next_action" required value="'+esc(c.next_action||'')+'" placeholder="نتیجه قابل تحویل، نه درخواست مبهم"></label>'+
- '<label>موعد<input name="next_action_at" type="datetime-local" value="'+inputDate(c.next_action_at)+'"></label></div>'+
- '<div class="formactions"><button class="btn primary" type="submit">ثبت ارجاع و صف کار</button></div></form></div>';
+ '<label>موعد<input name="next_action_at" type="datetime-local" value="'+inputDate(c.next_action_at)+'"></label>'+
+ founderDecisionFields()+
+ '</div><div class="formactions"><button class="btn primary" type="submit">ثبت ارجاع و صف کار</button></div></form></div>';
 }
+
 function evidencePane(c){
  return '<div class="panel"><h2>افزودن سند یا یادداشت</h2><form id="evidenceForm"><div class="formgrid">'+
  '<label>نوع سند<input name="kind" placeholder="call_note / screenshot / research" value="note"></label>'+
@@ -628,9 +662,11 @@ function actionPane(c){
  '<form id="completeActionForm"><input type="hidden" name="expected_action" value="'+esc(c.next_action)+'">'+
  '<input type="hidden" name="expected_due_at" value="'+esc(c.next_action_at||'')+'"><div class="formgrid">'+
  '<label class="wide">اقدام بعدی پس از تکمیل<input name="next_action" placeholder="در صورت نیاز، اقدام بعدی را وارد کنید"></label>'+
- '<label>موعد اقدام بعدی<input name="next_action_at" type="datetime-local"></label></div>'+
- '<div class="formactions"><button class="btn primary" type="submit">ثبت انجام کار و ذخیره</button></div></form></div>';
+ '<label>موعد اقدام بعدی<input name="next_action_at" type="datetime-local"></label>'+
+ founderDecisionFields()+
+ '</div><div class="formactions"><button class="btn primary" type="submit">ثبت انجام کار و ذخیره</button></div></form></div>';
 }
+
 function savedViewDrawer(){
  var defined=['text','stage','owner','campaign','due','sort'].filter(function(k){return filters[k]&&filters[k]!=='all'});
  openDrawer('ذخیره نمای کاری','<div class="panel drawersection"><h2>نمای خود را ذخیره کنید</h2><p>نما روی همین مخاطبان اعمال می‌شود؛ هیچ رکوردی کپی نمی‌شود.</p>'+
@@ -662,7 +698,7 @@ function parseCsv(text){
  if(rows.length<2)throw Error('فایل باید سطر عنوان و حداقل یک مخاطب داشته باشد.');
  if(rows.length>101)throw Error('هر بار حداکثر ۱۰۰ مخاطب وارد کنید.');
  var names={name:'name',company:'company',email:'email',title:'title',source:'source',owner:'owner',channel:'channel',
- next_action:'next_action',next_action_at:'next_action_at',match_quality:'match_quality',source_url:'source_url',
+ next_action:'next_action',next_action_at:'next_action_at',match_quality:'match_quality',source_url:'source_url',economic_decision:'economic_decision',
  نام:'name',شرکت:'company',ایمیل:'email',سمت:'title',منبع:'source',مسئول:'owner',کانال:'channel',اقدام:'next_action',موعد:'next_action_at'};
  var header=rows.shift().map(function(x){return names[x.trim().toLowerCase()]||''});
  if(!header.includes('name')&&!header.includes('company'))throw Error('حداقل ستون name یا company ضروری است.');
@@ -673,7 +709,10 @@ function parseCsv(text){
 async function previewCsvFile(file){
  if(!file)return;
  if(file.size>200000)throw Error('فایل CSV از سقف ۲۰۰ کیلوبایت بزرگ‌تر است.');
- importPreview=parseCsv(await file.text());
+ importPreview=parseCsv(await file.text()).map(function(row){
+  if(row.economic_decision){try{row.economic_decision=JSON.parse(row.economic_decision)}catch(e){throw Error('ستون economic_decision باید JSON معتبر از تصمیم Founder باشد.')}}
+  return row;
+ });
  var preview=importPreview.slice(0,5),body=preview.map(function(r){
   return '<div class="item"><div><strong>'+esc(r.name||r.company||'نامشخص')+'</strong><p>'+esc(r.company||'')+' · '+esc(r.email||'بدون ایمیل')+' · '+esc(r.source||'csv-import')+'</p></div></div>';
  }).join('');
