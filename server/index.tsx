@@ -7,7 +7,7 @@ import { generateRegistrationOptions, verifyRegistrationResponse, generateAuthen
 import { Webhook } from "svix";
 import { initBridge, enqueueBridge, flushBridge, bridgeStatus } from "./bridge.ts";
 import { validateSalesMission } from "./contract.ts";
-import { eligibleForSend,sendableCampaign,dailyCapacity,webhookEventId,boundedBody,relationshipClosed,assessEconomicSignal } from "./safety.ts";
+import { eligibleForSend,sendableCampaign,dailyCapacity,webhookEventId,boundedBody,relationshipClosed,assessEconomicSignal,validateFounderAttentionDecision } from "./safety.ts";
 import { PRIVACY_PAGE, TERMS_PAGE } from "./marketing.ts";
 import { PUBLIC_NEXT } from "./public-next.ts";
 import { initFieldOps, handleFieldOps, loadRelationshipContext } from "./fieldops.ts";
@@ -288,7 +288,7 @@ async function dispatch(wid:string,cid:string,followup=false,limit=10){
  let leads:any[];
  if(followup){
   if(!c.followup_body)return {sent:0,failed:0,skipped:"No follow-up step configured"};
-  leads=await db.unsafe("SELECT p.* FROM os_prospects p WHERE p.workspace_id=$1 AND p.status='contacted' AND p.email IS NOT NULL AND trim(p.consent_basis)<>'' AND p.sent_at<now()-make_interval(days=>$3) AND (SELECT count(*)::int FROM os_messages m WHERE m.workspace_id=$1 AND m.prospect_id=p.id AND m.campaign_id=$2 AND m.direction='outbound' AND m.status IN ('sent','delivered'))=1 ORDER BY p.sent_at LIMIT $4",[wid,cid,c.followup_days,capacity]);
+  leads=await db.unsafe("SELECT p.* FROM os_prospects p WHERE p.workspace_id=$1 AND p.status='contacted' AND p.email IS NOT NULL AND trim(p.consent_basis)<>'' AND p.sent_at<now()-make_interval(days=>$3) AND (SELECT count(*)::int FROM os_messages m WHERE m.workspace_id=$1 AND m.prospect_id=p.id AND m.campaign_id=$2 AND m.direction='outbound' AND m.status IN ('sent','delivered'))=1 AND EXISTS(SELECT 1 FROM os_field_evidence e WHERE e.workspace_id=p.workspace_id AND e.prospect_id=p.id AND e.kind='economic_followup_decision' AND e.consumed_at IS NULL AND e.created_at>p.sent_at) ORDER BY p.sent_at LIMIT $4",[wid,cid,c.followup_days,capacity]);
  } else {
   leads=await db.unsafe("SELECT * FROM os_prospects WHERE workspace_id=$1 AND status='qualified' AND email IS NOT NULL AND trim(consent_basis)<>'' ORDER BY score DESC,created_at LIMIT $2",[wid,capacity]);
  }
@@ -297,6 +297,15 @@ async function dispatch(wid:string,cid:string,followup=false,limit=10){
   const context=await loadRelationshipContext(db,wid,p.id);
   if(!context||context.routing_state==="CLOSED_HISTORY_ONLY"||!eligibleForSend(context.relationship)){skipped++;continue;}
   if(context.history.some((m:any)=>m.direction==="inbound")||(!followup&&context.history.some((m:any)=>m.direction==="outbound"&&["queued","sent","delivered","unknown","manually_sent"].includes(m.status)))){skipped++;continue;}
+  let roiDecisionEvidence:any=null;
+  if(followup){
+    const candidate=context.evidence.find((e:any)=>e.kind==="economic_followup_decision"&&!e.consumed_at&&new Date(e.created_at).getTime()>new Date(p.sent_at).getTime());
+    if(!candidate){skipped++;continue;}
+    let raw:any;try{raw=JSON.parse(candidate.summary)}catch{skipped++;continue;}
+    const checked=validateFounderAttentionDecision(raw);
+    if(!checked.ok){skipped++;continue;}
+    roiDecisionEvidence=candidate;
+  }
   const prior=followup?"contacted":"qualified",mId=uid();
   // Personalization runs before claiming a slot so provider latency never holds a database lock.
   const draft=followup?{
@@ -313,6 +322,14 @@ async function dispatch(wid:string,cid:string,followup=false,limit=10){
     if(dailyCapacity(today,capNow,1)===0)return false;
     const claim=await sql.unsafe("UPDATE os_prospects SET status='sending' WHERE id=$1 AND workspace_id=$2 AND status=$3 AND email=$4 AND trim(consent_basis)<>'' AND NOT EXISTS(SELECT 1 FROM os_messages m WHERE m.workspace_id=$2 AND m.prospect_id=$1 AND (m.direction='inbound' OR m.status IN ('queued','unknown') OR (NOT $5::boolean AND m.direction='outbound' AND m.status IN ('sent','delivered','bounced','complained','manually_sent')))) AND (NOT $5::boolean OR (SELECT count(*) FROM os_messages m WHERE m.workspace_id=$2 AND m.prospect_id=$1 AND m.campaign_id=$6 AND m.direction='outbound' AND m.status IN ('sent','delivered'))=1) RETURNING id",[p.id,wid,prior,p.email,followup,cid]);
     if(!claim.length)return false;
+    if(followup){
+      const consumed=await sql.unsafe("UPDATE os_field_evidence SET consumed_at=now() WHERE id=$1 AND workspace_id=$2 AND prospect_id=$3 AND kind='economic_followup_decision' AND consumed_at IS NULL RETURNING id",
+        [roiDecisionEvidence.id,wid,p.id]);
+      if(!consumed.length){
+        await sql.unsafe("UPDATE os_prospects SET status=$3 WHERE id=$1 AND workspace_id=$2 AND status='sending'",[p.id,wid,prior]);
+        return false;
+      }
+    }
     await sql.unsafe("INSERT INTO os_messages(id,workspace_id,prospect_id,campaign_id,subject,body,status,kind) VALUES($1,$2,$3,$4,$5,$6,'queued',$7)",[mId,wid,p.id,cid,draft.subject,draft.body,followup?"followup":"initial"]);
     return true;
   });
