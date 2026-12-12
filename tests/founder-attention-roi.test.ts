@@ -38,8 +38,9 @@ test("NO_ACTION, WAIT and terminal classifications cannot authorize dispatch", (
 });
 
 test("vendor is not converted into a buyer by a positive reply", () => {
-  expect(validateFounderAttentionDecision({ ...valid, actor_role: "VENDOR", classification: "QUALIFIED_BUYER" }).ok).toBe(true);
-  expect(validateFounderAttentionDecision({ ...valid, actor_role: "VENDOR", classification: "VENDOR_SOLICITATION" }).ok).toBe(false);
+  expect(validateFounderAttentionDecision({ ...valid, actor_role: "VENDOR", classification: "QUALIFIED_BUYER" }).ok).toBe(false);
+  expect(validateFounderAttentionDecision({ ...valid, actor_role: "VENDOR", classification: "ACTIVE_PROCUREMENT", money_value_direction: "COMPANY_TO_COUNTERPARTY" }).ok).toBe(true);
+  expect(validateFounderAttentionDecision({ ...valid, actor_role: "INVESTOR", classification: "QUALIFIED_BUYER" }).ok).toBe(false);
 });
 
 test("attention cost and decision authority are mandatory", () => {
