@@ -1,0 +1,34 @@
+{
+  "schema": "noetfield.outboundos.founder-attention-roi.v1",
+  "status": "POLICY_PROJECTION_RUNTIME_UNVERIFIED",
+  "canonical_policy": "https://github.com/Noetfield-Systems/CHATGPT/blob/main/policies/FOUNDER-ECONOMIC-ATTENTION-ROI-v1.json",
+  "canonical_incident": "https://github.com/Noetfield-Systems/CHATGPT/blob/main/incidents/INC-2026-12-12-001.md",
+  "required_preconditions": [
+    "current_native_crm_disposition",
+    "latest_thread_and_provider_state",
+    "actor_role",
+    "money_value_direction",
+    "new_material_evidence",
+    "specific_decision_or_deadline",
+    "expected_outcome_delta",
+    "attention_cost",
+    "no_action_comparison",
+    "stop_condition"
+  ],
+  "default_action": "NO_ACTION_WHEN_NO_POSITIVE_INCREMENTAL_ROI_IS_EVIDENCED",
+  "terminal_state_persists_until": "EXPLICIT_AUTHORIZED_FOUNDER_REVERSAL",
+  "forbidden": [
+    "follow_up_for_relationship_maintenance_only",
+    "resurrect_abandoned_thread",
+    "classify_vendor_pitch_as_buyer_lead",
+    "treat_research_score_as_intent",
+    "create_generic_monitoring_task"
+  ],
+  "positive_controls": [
+    "qualified_buyer_request",
+    "live_material_RFP_deadline",
+    "actual_award_or_contract_event",
+    "justified_procurement_need"
+  ],
+  "runtime_regression_verified": false
+}
