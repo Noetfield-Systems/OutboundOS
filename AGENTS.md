@@ -13,3 +13,7 @@ Rules:
 - Default to NO_ACTION when incremental ROI is not evidenced. Preserve genuine buyer requests and material deadlines.
 - Do not create another CRM, sender, scheduler, queue or approval gate.
 - Documentation is not runtime adoption. Verify the actual consumer path and retain source readback/regression receipts.
+
+
+## Incident projection — 2026-12-12
+Enforce [INC-2026-12-12-001](incidents/INC-2026-12-12-001.md) and its [machine-readable contract](incidents/INC-2026-12-12-001.json) for outbound task admission and follow-up. The canonical incident remains in CHATGPT; EMAIL-025 is the specialist case. No duplicate CRM, queue, sender or scheduler is introduced.
