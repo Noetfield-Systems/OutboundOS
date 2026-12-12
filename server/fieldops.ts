@@ -4,7 +4,7 @@
  * workspace sessions. No independent scheduler, registry, memory or governance.
  * A manual report is never presented as provider/independently verified.
  */
-import { relationshipClosed } from './safety.ts';
+import { relationshipClosed, validateFounderAttentionDecision } from './safety.ts';
 type DB = any;
 const id = () => crypto.randomUUID();
 const clean = (v:any,n=500) => String(v??"").trim().slice(0,n);
@@ -272,6 +272,13 @@ export async function handleFieldOps(req:Request,db:DB,w:string,api:string,parse
     if(campaign&&!(await db.unsafe("SELECT 1 FROM os_campaigns WHERE workspace_id=$1 AND id=$2",[w,campaign])).length)return error("کمپین معتبر نیست.");
     const nextAt=iso(b.next_action_at);
     if(b.next_action_at&&!nextAt)return error("زمان اقدام بعدی معتبر نیست.");
+    const taskRequested=Boolean(clean(b.next_action,400)||b.next_action_at);
+    let economicDecision:any=null;
+    if(taskRequested){
+      const checked=validateFounderAttentionDecision(b.economic_decision);
+      if(!checked.ok)return error("برای زمان‌بندی اقدام روی مخاطب جدید، تصمیم تازه و مستند Founder لازم است: "+checked.reason,422);
+      economicDecision=checked.value;
+    }
     const match=b.match_quality===""||b.match_quality==null?null:Number(b.match_quality);
     if(match!==null&&(!Number.isInteger(match)||match<0||match>100))return error("کیفیت تطابق باید بین ۰ تا ۱۰۰ باشد.");
     try{
@@ -281,13 +288,22 @@ export async function handleFieldOps(req:Request,db:DB,w:string,api:string,parse
       if(String(e?.code)==="23505")return error("این مخاطب یا منبع در همین فضای کاری ثبت شده است.",409);
       throw e;
     }
+    if(economicDecision)await evidence(db,w,pid,campaign,"","economic_followup_decision",
+      JSON.stringify(economicDecision),"founder_economic_decision",economicDecision.new_material_evidence_ref,"self_reported");
     await audit(db,w,"fa_contact","مخاطب واقعی به‌صورت دستی ثبت شد: "+(name||company));
     return reply({ok:true,id:pid},201);
   }
   if(resource==="contacts"&&resourceId&&method==="PATCH"){
-    const b=await parse(req),found=await db.unsafe("SELECT id,status FROM os_prospects WHERE workspace_id=$1 AND id=$2",[w,resourceId]);
+    const b=await parse(req),found=await db.unsafe("SELECT id,status,campaign_id FROM os_prospects WHERE workspace_id=$1 AND id=$2",[w,resourceId]);
     if(!found.length)return error("مخاطب پیدا نشد.",404);
     if(relationshipClosed(found[0])&&(b.status&&b.status!==found[0].status||b.next_action||b.next_action_at||b.handoff_to||b.email||b.consent_basis))return error("رابطه بسته است؛ سابقه محفوظ است.",409);
+    const taskRequested=Boolean(clean(b.next_action,400)||b.next_action_at||clean(b.handoff_to,120)||clean(b.handoff_type,30)&&clean(b.handoff_type,30)!=="none");
+    let economicDecision:any=null;
+    if(taskRequested){
+      const checked=validateFounderAttentionDecision(b.economic_decision);
+      if(!checked.ok)return error("برای ایجاد اقدام یا ارجاع، تصمیم تازه و مستند Founder با مقایسه NO_ACTION لازم است: "+checked.reason,422);
+      economicDecision=checked.value;
+    }
     const keys=["company","name","email","title","region","source","source_url","signal","consent_basis","owner","status","next_action","next_action_at","match_quality","qualification","outcome","evidence_url","channel","campaign_id","handoff_to","handoff_type","response_summary"];
     const sizes:any={company:200,name:150,email:250,title:150,region:200,source:80,source_url:900,signal:600,consent_basis:850,owner:120,status:50,next_action:400,qualification:900,outcome:70,evidence_url:900,channel:35,campaign_id:80,handoff_to:120,handoff_type:30,response_summary:1500};
     const fields:string[]=[],vals:any[]=[w,resourceId];
@@ -313,6 +329,8 @@ export async function handleFieldOps(req:Request,db:DB,w:string,api:string,parse
     if(b.status==="unsubscribed"){fields.push("consent_basis=''");}
     const changed=await db.unsafe("UPDATE os_prospects SET "+fields.join(",")+" WHERE workspace_id=$1 AND id=$2 AND status=$"+(vals.length+1)+" RETURNING id",[...vals,found[0].status]);
     if(!changed.length)return error("وضعیت مخاطب تغییر کرده است.",409);
+    if(economicDecision)await evidence(db,w,resourceId,found[0].campaign_id,"","economic_followup_decision",
+      JSON.stringify(economicDecision),"founder_economic_decision",economicDecision.new_material_evidence_ref,"self_reported");
     await audit(db,w,"fa_contact","اطلاعات یا اقدام بعدی مخاطب ویرایش شد: "+resourceId);
     return reply({ok:true});
   }
@@ -345,7 +363,7 @@ export async function handleFieldOps(req:Request,db:DB,w:string,api:string,parse
     const changed=await db.unsafe("UPDATE os_messages SET actual_subject=$3,actual_body=$4,channel=$5,status='manually_sent',provenance='self_reported',occurred_at=$6,evidence_url=$7,external_message_id=$8 WHERE workspace_id=$1 AND id=$2 AND status='draft' AND EXISTS(SELECT 1 FROM os_prospects p WHERE p.workspace_id=$1 AND p.id=os_messages.prospect_id AND p.status NOT IN ('lost','unsubscribed')) RETURNING id",
       [w,resourceId,subject,actual,channel,date,proof,externalId]);
     if(!changed.length)return error("این پیام قبلاً ثبت شده است.",409);
-    await db.unsafe("UPDATE os_prospects SET status=CASE WHEN status IN ('new','research','qualified','sending') THEN 'contacted' ELSE status END, sent_at=coalesce(sent_at,$3),next_action=CASE WHEN status NOT IN ('lost','unsubscribed') AND next_action='' THEN 'پیگیری پاسخ' ELSE next_action END,channel=$4 WHERE workspace_id=$1 AND id=$2",
+    await db.unsafe("UPDATE os_prospects SET status=CASE WHEN status IN ('new','research','qualified','sending') THEN 'contacted' ELSE status END, sent_at=coalesce(sent_at,$3),channel=$4 WHERE workspace_id=$1 AND id=$2",
       [w,m.prospect_id,date,channel]);
     await evidence(db,w,m.prospect_id,m.campaign_id,m.id,"manual_send","اپراتور گزارش داد که پیام واقعاً ارسال شده است.","operator_report",proof||externalId,"self_reported");
     await audit(db,w,"fa_manual_send","ارسال دستی گزارش شد (غیرتأییدشده از سمت provider).");
@@ -402,9 +420,13 @@ export async function handleFieldOps(req:Request,db:DB,w:string,api:string,parse
       target=clean(b.handoff_to,120),next=clean(b.next_action,400),date=iso(b.next_action_at);
     if(!allowedHandoffs.includes(kind)||kind==="none"||!target||!next)return error("نوع ارجاع، مسئول و اقدام بعدی ضروری است.");
     if(b.next_action_at&&!date)return error("زمان اقدام نامعتبر است.");
+    const checked=validateFounderAttentionDecision(b.economic_decision);
+    if(!checked.ok)return error("برای ایجاد ارجاع، تصمیم تازه و مستند Founder لازم است: "+checked.reason,422);
     const p=(await db.unsafe("UPDATE os_prospects SET handoff_type=$3,handoff_to=$4,next_action=$5,next_action_at=$6,owner=$4 WHERE workspace_id=$1 AND id=$2 AND status NOT IN ('lost','unsubscribed') RETURNING id,campaign_id",[w,pid,kind,target,next,date]))[0];
     if(!p)return error("مخاطب پیدا نشد.",404);
     await evidence(db,w,pid,p.campaign_id,"","handoff","ارجاع پیشنهادی "+kind+" به "+target+"؛ اقدام: "+next,"local_task","","self_reported");
+    await evidence(db,w,pid,p.campaign_id,"","economic_followup_decision",
+      JSON.stringify(checked.value),"founder_economic_decision",checked.value.new_material_evidence_ref,"self_reported");
     await audit(db,w,"fa_handoff","ارجاع در صف داخلی ثبت شد؛ اجرای Agent ادعا نشده.");
     return reply({ok:true,dispatch:"not_dispatched",handoff_type:kind});
   }
