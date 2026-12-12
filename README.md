@@ -38,7 +38,7 @@ A lightweight, self-hostable outbound sales workspace with a free interactive ou
 - **PostgreSQL:** isolated workspaces, campaigns, prospects, messages, tasks and evidence.
 - **WebAuthn / passkeys:** optional account persistence and recovery.
 - **Playwright + bun:test:** browser and application regression tests.
-- **Railway:** current reference deployment; existing scheduled worker (not a duplicate scheduler).
+- **Railway:** production app and PostgreSQL deployment. The existing agent-worker service remains dormant until scheduled outbound cycles are explicitly authorized.
 - **Apollo / Resend / OpenAI:** integrations where the workspace has valid provider keys and permitted configurations.
 
 No external font/CDN or paid service is required for the public free kit.
