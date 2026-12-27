@@ -25,6 +25,10 @@ Rules:
 - Documentation is not runtime adoption. Verify the actual consumer path and retain source readback/regression receipts.
 
 
+# P0 — Meeting purpose and outcome (Founder instruction, 2026-12-27)
+A meeting is a coordination instrument, not the work, deliverable, conversion or outcome. Do not propose or accept a call merely because a prospect, partner or intermediary offered one, because scheduling appears productive, or to keep a record active. Before offering times, identify the current reason for the conversation, the specific material question/decision it should advance, plausible value for both sides, and the possible output. If the other party has not explained what they want to explore or what potential they see, ask for concise clarification first. Do not invent overlap or reshape Noetfield's strategy to justify a meeting. An exploratory call can be useful before qualification when resolving a defined material unknown is itself valuable; it still needs an honest purpose. If no meaningful potential emerges, do not schedule by courtesy or activity bias. Booking, attendance and meeting counts are activity, not conversion or verified customer outcomes. Record the actual learning/decision and justified next action in the original CRM. Preserve genuine buyer requests and obligations. Apply the existing Founder attention-ROI and CRM rules; this creates no new approval gate or blanket hold.
+
+
 ## Incident projection — 2026-12-12
 Enforce [INC-2026-12-12-001](incidents/INC-2026-12-12-001.md) and its [machine-readable contract](incidents/INC-2026-12-12-001.json) for outbound task admission and follow-up. The canonical incident remains in CHATGPT; EMAIL-025 is the specialist case. No duplicate CRM, queue, sender or scheduler is introduced.
 
