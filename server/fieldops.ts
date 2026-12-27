@@ -71,7 +71,12 @@ export async function initFieldOps(db:DB){
     "ALTER TABLE os_messages ADD COLUMN IF NOT EXISTS occurred_at TIMESTAMPTZ",
     "ALTER TABLE os_meetings ADD COLUMN IF NOT EXISTS purpose TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE os_meetings ADD COLUMN IF NOT EXISTS expected_outcome TEXT NOT NULL DEFAULT ''",
-    "ALTER TABLE os_meetings ADD COLUMN IF NOT EXISTS lifecycle_status TEXT NOT NULL DEFAULT 'MEETING_BOOKED_REPORTED'"
+    "ALTER TABLE os_meetings ADD COLUMN IF NOT EXISTS lifecycle_status TEXT NOT NULL DEFAULT 'MEETING_BOOKED_REPORTED'",
+    "ALTER TABLE os_meetings ADD COLUMN IF NOT EXISTS crm_deal_id TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE os_meetings ADD COLUMN IF NOT EXISTS crm_sync_status TEXT NOT NULL DEFAULT 'NOT_LINKED'",
+    "ALTER TABLE os_meetings ADD COLUMN IF NOT EXISTS crm_activity_id TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE os_meetings ADD COLUMN IF NOT EXISTS crm_sync_error TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE os_meetings ADD COLUMN IF NOT EXISTS crm_sync_attempted_at TIMESTAMPTZ"
   ];
   for(const query of changes)await db.unsafe(query);
   await db.unsafe("CREATE TABLE IF NOT EXISTS os_field_evidence (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, prospect_id TEXT NOT NULL DEFAULT '', campaign_id TEXT NOT NULL DEFAULT '', message_id TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL, summary TEXT NOT NULL, source TEXT NOT NULL DEFAULT '', reference TEXT NOT NULL DEFAULT '', verification TEXT NOT NULL DEFAULT 'self_reported', created_at TIMESTAMPTZ NOT NULL DEFAULT now())");
