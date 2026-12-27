@@ -22,7 +22,7 @@ test("meeting UI distinguishes a recorded entry from a provider booking",()=>{
 });
 
 test("qualification funnel excludes contact activity and meeting status",()=>{
-  expect(app).toContain("qualified:data.leads.filter(l=>l.status==='qualified'||l.outcome==='qualified').length");
+  expect(app).toContain("qualified:data.leads.filter(l=>l.status==='qualified'||l.status==='won'||l.outcome==='qualified').length");
   expect(app).not.toContain("qualified:data.leads.filter(l=>['qualified','contacted','replied','meeting','won'].includes(l.status)).length");
   expect(fieldops).toContain("export function isQualifiedContact");
   expect(fieldops).toContain("contacts.filter((c:any)=>isQualifiedContact(c))");
