@@ -14,7 +14,7 @@ import { initFieldOps, handleFieldOps, loadRelationshipContext } from "./fieldop
 import { initIntelligence, discoverSec, storeDiscovery, listIntelligence } from "./intelligence.ts";
 import { readPublicSignals,leadResults,salesRecommendation,discoverLei } from "./commercial-agents.ts";
 import { agentProductPage } from "./agent-product-page.ts";
-import { resolveCredential,legacyWebhookWorkspace } from "./provider-scope.ts";
+import { resolveCredential,legacyWebhookWorkspace,internalWorkspace } from "./provider-scope.ts";
 import { sendMeetingEventToCRM } from "./meeting-event-webhook.ts";
 
 const db=postgres(Bun.env.DATABASE_URL||"",{max:7,connect_timeout:10,idle_timeout:15});
@@ -780,6 +780,7 @@ async function handler(req:Request):Promise<Response>{
   if(!Number.isFinite(when.getTime()))return fail("Valid meeting date required");
   if(!purpose||!expectedOutcome)return fail("A meeting needs a clear purpose and expected output.",422);
   if(crmDealId&&!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(crmDealId))return fail("Native Corporate CRM deal ID must be a UUID.",422);
+  if(crmDealId&&!internalWorkspace(w,Bun.env))return fail("Corporate CRM linkage is restricted to an explicitly provisioned first-party workspace.",403);
   const meetingId=uid(),occurredAt=new Date().toISOString(),scheduledFor=when.toISOString();
   await db.unsafe("INSERT INTO os_meetings(id,workspace_id,prospect_id,when_at,url,notes,purpose,expected_outcome,lifecycle_status,crm_deal_id,crm_sync_status,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'MEETING_BOOKED_REPORTED',$9,$10,$11)",[meetingId,w,p.id,scheduledFor,trim(b.url,500),trim(b.notes,1000),purpose,expectedOutcome,crmDealId,crmDealId?"PENDING":"NOT_LINKED",occurredAt]);
   await db.unsafe("UPDATE os_prospects SET status='meeting' WHERE id=$1 AND workspace_id=$2 AND status NOT IN ('lost','unsubscribed')",[p.id,w]);
@@ -798,6 +799,7 @@ async function handler(req:Request):Promise<Response>{
  if(api==="meetings/sync"&&method==="POST"){
   const b=await readJson(req),meeting=(await db.unsafe("SELECT * FROM os_meetings WHERE id=$1 AND workspace_id=$2",[trim(b.meeting_id,80),w]))[0];
   if(!meeting)return fail("Meeting not found",404);
+  if(!internalWorkspace(w,Bun.env))return fail("Corporate CRM linkage is restricted to an explicitly provisioned first-party workspace.",403);
   if(!meeting.crm_deal_id)return fail("No explicit native Corporate CRM deal link is recorded.",409);
   if(!["PENDING","RETRY_REQUIRED","NOT_CONFIGURED"].includes(meeting.crm_sync_status))return fail("Meeting CRM sync is not retryable from its current state.",409);
   const sync=await sendMeetingEventToCRM({
