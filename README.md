@@ -30,7 +30,7 @@ A lightweight, self-hostable outbound sales workspace with a free interactive ou
 5. Send through your actual channel, record accurate send/reply evidence, and stop when requested.
 6. Work the next action, record results and learn from conversions backed by evidence.
 
-**Meeting discipline:** A booked or attended meeting is an activity, not a conversion or verified customer outcome. Schedule only when there is a clear purpose, a material question or decision to advance, and plausible value for both sides. When the other party has not stated what they want to explore or what outcome they envision, clarify that before setting a time. A focused exploratory call is valid when resolving a defined unknown is worthwhile; meeting volume is never a success metric.
+**Meeting discipline:** A booked or attended meeting is an activity, not a conversion or verified customer outcome. Schedule only when there is a clear purpose, a material question or decision to advance, and plausible value for both sides. When the other party has not stated what they want to explore or what outcome they envision, clarify that before setting a time. A focused exploratory call is valid when resolving a defined unknown is worthwhile; meeting volume is never a success metric. Workspace-entered meeting records remain operator-reported; without a linked provider receipt, availability, invitations, attendance and calendar-confirmed booking are not inferred.
 
 **The actual workflow is the product.** No synthetic prospect names are inserted into live pipelines and the public hero is an interactive tool, not a screenshot of fake analytics.
 
