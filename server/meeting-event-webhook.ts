@@ -34,7 +34,7 @@ function hex(bytes: Uint8Array): string {
 
 function validIso(value: string): boolean {
   if (!value || !Number.isFinite(Date.parse(value))) return false;
-  return /(?:Z|[+-]\\d{2}:?\\d{2})$/i.test(value);
+  return /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value);
 }
 
 function trustedEndpoint(value: string): boolean {
@@ -126,8 +126,9 @@ export async function sendMeetingEventToCRM(
       signal: AbortSignal.timeout(10000),
     });
     if (!response.ok) {
+      const retryable = response.status >= 500 || response.status === 429;
       return {
-        status: response.status === 409 ? "REJECTED" : "RETRY_REQUIRED",
+        status: retryable ? "RETRY_REQUIRED" : "REJECTED",
         http_status: response.status,
         error_code: "MEETING_CRM_INGRESS_REJECTED",
       };
