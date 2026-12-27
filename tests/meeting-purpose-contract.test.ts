@@ -39,6 +39,21 @@ test("OutboundOS state readback exports a stable reported meeting event for the 
   expect(app).toContain("'meeting_reference','outboundos:'||id");
 });
 
+test("OutboundOS persists an explicit native CRM deal link, sync receipt, and retry path",()=>{
+  expect(app).toContain("crm_deal_id");
+  expect(app).toContain("crm_sync_status");
+  expect(app).toContain("crm_activity_id");
+  expect(app).toContain("crm_sync_error");
+  expect(app).toContain("crm_sync_attempted_at");
+  expect(app).toContain("sendMeetingEventToCRM");
+  expect(app).toContain("if(api===\"meetings/sync\"&&method===\"POST\")");
+  expect(app).toContain("async function syncMeetingToCRM(id)");
+  expect(app).toContain("Retry CRM sync");
+  expect(app).toContain("Corporate CRM sync:");
+  expect(app).toContain("NOT_LINKED");
+  expect(app).toContain("INVALID_CRM_DEAL_ID");
+});
+
 test("reported-booking lifecycle has separate source state and capture fields",()=>{
   expect(fieldops).toContain("ADD COLUMN IF NOT EXISTS purpose");
   expect(fieldops).toContain("ADD COLUMN IF NOT EXISTS expected_outcome");
