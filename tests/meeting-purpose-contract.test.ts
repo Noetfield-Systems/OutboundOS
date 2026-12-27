@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 
 const app=readFileSync(new URL("../server/index.tsx",import.meta.url),"utf8");
 const meetingWebhook=readFileSync(new URL("../server/meeting-event-webhook.ts",import.meta.url),"utf8");
-const meetingWebhook=readFileSync(new URL("../server/meeting-event-webhook.ts",import.meta.url),"utf8");
 const fieldops=readFileSync(new URL("../server/fieldops.ts",import.meta.url),"utf8");
 const fieldopsUi=readFileSync(new URL("../server/fa.html",import.meta.url),"utf8");
 
