@@ -28,6 +28,16 @@ test("qualification funnel excludes contact activity and meeting status",()=>{
   expect(fieldops).toContain("contacts.filter((c:any)=>isQualifiedContact(c))");
 });
 
+test("OutboundOS state readback exports a stable reported meeting event for the native CRM",()=>{
+  expect(app).toContain("'schema','noetfield.meeting-event.v1'");
+  expect(app).toContain("'source_system','OUTBOUNDOS'");
+  expect(app).toContain("'source_status','OPERATOR_REPORTED'");
+  expect(app).toContain("'source_event_id','outboundos:'||id||':'||lifecycle_status");
+  expect(app).toContain("'occurred_at',created_at");
+  expect(app).toContain("'scheduled_for',when_at");
+  expect(app).toContain("'meeting_reference','outboundos:'||id");
+});
+
 test("reported-booking lifecycle has separate source state and capture fields",()=>{
   expect(fieldops).toContain("ADD COLUMN IF NOT EXISTS purpose");
   expect(fieldops).toContain("ADD COLUMN IF NOT EXISTS expected_outcome");
