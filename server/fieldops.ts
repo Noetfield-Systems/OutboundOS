@@ -155,7 +155,7 @@ export async function handleFieldOps(req:Request,db:DB,w:string,api:string,parse
     const unplanned=contacts.filter((c:any)=>!c.next_action_at&&!["won","lost","unsubscribed"].includes(c.status));
     const activeIds=new Set(contacts.filter((p:any)=>!relationshipClosed(p)).map((p:any)=>p.id));
     const pendingDrafts=messages.filter((m:any)=>m.status==="draft"&&m.kind==="manual"&&activeIds.has(m.prospect_id)).length;
-    const bookedReported=new Set(meetings.filter((m:any)=>m.lifecycle_status!=="MEETING_BOOKED").map((m:any)=>m.prospect_id));
+    const bookedReported=new Set(meetings.filter((m:any)=>m.lifecycle_status==="MEETING_BOOKED_REPORTED").map((m:any)=>m.prospect_id));
     contacts.forEach((c:any)=>{if(c.outcome==="booked"||c.status==="meeting")bookedReported.add(c.id)});
     const bookedVerified=new Set(meetings.filter((m:any)=>m.lifecycle_status==="MEETING_BOOKED").map((m:any)=>m.prospect_id));
     const qualified=contacts.filter((c:any)=>isQualifiedContact(c));
