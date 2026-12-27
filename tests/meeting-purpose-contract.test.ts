@@ -32,6 +32,7 @@ test("OutboundOS state readback exports a stable reported meeting event for the 
   expect(app).toContain("'schema','noetfield.meeting-event.v1'");
   expect(app).toContain("'source_system','OUTBOUNDOS'");
   expect(app).toContain("'source_status','OPERATOR_REPORTED'");
+  expect(app).toContain("'direction','INTERNAL'");
   expect(app).toContain("'source_event_id','outboundos:'||id||':'||lifecycle_status");
   expect(app).toContain("'occurred_at',created_at");
   expect(app).toContain("'scheduled_for',when_at");
