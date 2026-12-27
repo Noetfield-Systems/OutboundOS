@@ -552,7 +552,7 @@ async function handler(req:Request):Promise<Response>{
    db.unsafe("SELECT * FROM os_campaigns WHERE workspace_id=$1 ORDER BY created_at DESC LIMIT 80",[w]),
    db.unsafe("SELECT * FROM os_messages WHERE workspace_id=$1 ORDER BY created_at DESC LIMIT 500",[w]),
    db.unsafe("SELECT * FROM os_events WHERE workspace_id=$1 ORDER BY created_at DESC LIMIT 160",[w]),
-   db.unsafe("SELECT *,json_build_object('schema','noetfield.meeting-event.v1','meeting_reference','outboundos:'||id,'lifecycle_state',lifecycle_status,'source_system','OUTBOUNDOS','source_event_id','outboundos:'||id||':'||lifecycle_status,'source_status','OPERATOR_REPORTED','occurred_at',created_at,'scheduled_for',when_at,'purpose',purpose,'expected_outcome',expected_outcome) AS meeting_event FROM os_meetings WHERE workspace_id=$1 ORDER BY when_at DESC LIMIT 80",[w])
+   db.unsafe("SELECT *,json_build_object('schema','noetfield.meeting-event.v1','meeting_reference','outboundos:'||id,'lifecycle_state',lifecycle_status,'source_system','OUTBOUNDOS','source_event_id','outboundos:'||id||':'||lifecycle_status,'source_status','OPERATOR_REPORTED','direction','INTERNAL','occurred_at',created_at,'scheduled_for',when_at,'purpose',purpose,'expected_outcome',expected_outcome) AS meeting_event FROM os_meetings WHERE workspace_id=$1 ORDER BY when_at DESC LIMIT 80",[w])
   ]);
   return withCookie(J({workspace:workspace[0],leads,campaigns,messages,events,meetings,capabilities:await capabilities(w),ops:await bridgeStatus(db,w),workspace_type:session.saved?"passkey":"instant",limits:{daily:Number(workspace[0]?.daily_limit||20)},id:w}),session);
  }
