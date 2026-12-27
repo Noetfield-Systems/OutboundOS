@@ -40,6 +40,13 @@ test("OutboundOS state readback exports a stable reported meeting event for the 
   expect(app).toContain("'meeting_reference','outboundos:'||id");
 });
 
+test("only an owner-provisioned first-party workspace can write to the corporate CRM",()=>{
+  expect(app).toContain("internalWorkspace(w,Bun.env)");
+  expect(app).toContain("Corporate CRM linkage is restricted to an explicitly provisioned first-party workspace.");
+  expect(app).toContain("if(crmDealId&&!internalWorkspace(w,Bun.env))");
+  expect(app).toContain("if(!internalWorkspace(w,Bun.env))return fail");
+});
+
 test("OutboundOS persists an explicit native CRM deal link, sync receipt, and retry path",()=>{
   expect(app).toContain("crm_deal_id");
   expect(app).toContain("crm_sync_status");
