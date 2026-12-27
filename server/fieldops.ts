@@ -36,6 +36,10 @@ async function evidence(db:DB,w:string,p:string,c:string,m:string,kind:string,su
   await db.unsafe("INSERT INTO os_field_evidence(id,workspace_id,prospect_id,campaign_id,message_id,kind,summary,source,reference,verification) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
     [id(),w,p||"",c||"",m||"",kind,clean(summary,2000),clean(source,90),clean(reference,900),verification]);
 }
+/** A meeting stage is not qualification evidence; require an explicit qualified outcome. */
+export function isQualifiedContact(contact:{status?:string;outcome?:string}):boolean{
+  return ["qualified","won"].includes(contact.status||"") || contact.outcome==="qualified";
+}
 export async function initFieldOps(db:DB){
   const changes=[
     "ALTER TABLE os_prospects ADD COLUMN IF NOT EXISTS owner TEXT NOT NULL DEFAULT 'Founder'",
@@ -150,7 +154,7 @@ export async function handleFieldOps(req:Request,db:DB,w:string,api:string,parse
     const pendingDrafts=messages.filter((m:any)=>m.status==="draft"&&m.kind==="manual"&&activeIds.has(m.prospect_id)).length;
     const booked=new Set(meetings.map((m:any)=>m.prospect_id));
     contacts.forEach((c:any)=>{if(c.outcome==="booked"||c.status==="meeting")booked.add(c.id)});
-    const qualified=contacts.filter((c:any)=>["qualified","meeting","won"].includes(c.status)||c.outcome==="qualified");
+    const qualified=contacts.filter((c:any)=>isQualifiedContact(c));
     const outcomeReported=contacts.filter((c:any)=>c.outcome==="converted"||c.status==="won").length;
     const independentlyVerified=new Set(proof.filter((p:any)=>p.kind==="conversion"&&p.verification==="independent_verified").map((p:any)=>p.prospect_id));
     return reply({
