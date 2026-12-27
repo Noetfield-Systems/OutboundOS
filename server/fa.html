@@ -630,6 +630,8 @@ function outcomePane(c){
  return '<div class="panel"><h2>۴. Qualification / رزرو / تبدیل</h2><p>نتیجه تا زمان اعتبارسنجی مستقل «گزارش‌شده» می‌ماند. ثبت رزرو، ارسال دعوت‌نامه تقویم انجام نمی‌دهد.</p>'+
  '<form id="outcomeForm"><div class="formgrid"><label>نتیجه<select name="outcome">'+opts(outcomes,c.outcome||'pending')+'</select></label>'+
  '<label>زمان جلسه (اختیاری)<input type="datetime-local" name="when_at"></label>'+
+ '<label class="wide">هدف / پرسش مادی جلسه<input name="meeting_purpose" maxlength="700" placeholder="چه پرسش مشخصی این گفت‌وگو را توجیه می‌کند؟"></label>'+
+ '<label class="wide">خروجی مورد انتظار<input name="expected_outcome" maxlength="700" placeholder="چه چیزی قرار است روشن یا تصمیم‌گیری شود؟"></label>'+
  '<label class="wide">شرح و مبنای نتیجه<textarea name="summary" rows="4" required placeholder="چه اتفاقی افتاده و از کجا می‌دانیم؟"></textarea></label>'+
  '<label class="wide">لینک مدرک<input type="url" name="evidence_url" placeholder="https://..."></label>'+
  '<label class="wide">لینک جلسه (اختیاری)<input type="url" name="meeting_url"></label></div>'+

@@ -36,6 +36,10 @@ async function evidence(db:DB,w:string,p:string,c:string,m:string,kind:string,su
   await db.unsafe("INSERT INTO os_field_evidence(id,workspace_id,prospect_id,campaign_id,message_id,kind,summary,source,reference,verification) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
     [id(),w,p||"",c||"",m||"",kind,clean(summary,2000),clean(source,90),clean(reference,900),verification]);
 }
+/** A meeting stage is not qualification evidence; require an explicit qualified outcome. */
+export function isQualifiedContact(contact:{status?:string;outcome?:string}):boolean{
+  return ["qualified","won"].includes(contact.status||"") || contact.outcome==="qualified";
+}
 export async function initFieldOps(db:DB){
   const changes=[
     "ALTER TABLE os_prospects ADD COLUMN IF NOT EXISTS owner TEXT NOT NULL DEFAULT 'Founder'",
@@ -64,7 +68,15 @@ export async function initFieldOps(db:DB){
     "ALTER TABLE os_messages ADD COLUMN IF NOT EXISTS evidence_url TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE os_messages ADD COLUMN IF NOT EXISTS external_message_id TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE os_messages ADD COLUMN IF NOT EXISTS provenance TEXT NOT NULL DEFAULT 'system'",
-    "ALTER TABLE os_messages ADD COLUMN IF NOT EXISTS occurred_at TIMESTAMPTZ"
+    "ALTER TABLE os_messages ADD COLUMN IF NOT EXISTS occurred_at TIMESTAMPTZ",
+    "ALTER TABLE os_meetings ADD COLUMN IF NOT EXISTS purpose TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE os_meetings ADD COLUMN IF NOT EXISTS expected_outcome TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE os_meetings ADD COLUMN IF NOT EXISTS lifecycle_status TEXT NOT NULL DEFAULT 'MEETING_BOOKED_REPORTED'",
+    "ALTER TABLE os_meetings ADD COLUMN IF NOT EXISTS crm_deal_id TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE os_meetings ADD COLUMN IF NOT EXISTS crm_sync_status TEXT NOT NULL DEFAULT 'NOT_LINKED'",
+    "ALTER TABLE os_meetings ADD COLUMN IF NOT EXISTS crm_activity_id TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE os_meetings ADD COLUMN IF NOT EXISTS crm_sync_error TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE os_meetings ADD COLUMN IF NOT EXISTS crm_sync_attempted_at TIMESTAMPTZ"
   ];
   for(const query of changes)await db.unsafe(query);
   await db.unsafe("CREATE TABLE IF NOT EXISTS os_field_evidence (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, prospect_id TEXT NOT NULL DEFAULT '', campaign_id TEXT NOT NULL DEFAULT '', message_id TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL, summary TEXT NOT NULL, source TEXT NOT NULL DEFAULT '', reference TEXT NOT NULL DEFAULT '', verification TEXT NOT NULL DEFAULT 'self_reported', created_at TIMESTAMPTZ NOT NULL DEFAULT now())");
@@ -148,16 +160,17 @@ export async function handleFieldOps(req:Request,db:DB,w:string,api:string,parse
     const unplanned=contacts.filter((c:any)=>!c.next_action_at&&!["won","lost","unsubscribed"].includes(c.status));
     const activeIds=new Set(contacts.filter((p:any)=>!relationshipClosed(p)).map((p:any)=>p.id));
     const pendingDrafts=messages.filter((m:any)=>m.status==="draft"&&m.kind==="manual"&&activeIds.has(m.prospect_id)).length;
-    const booked=new Set(meetings.map((m:any)=>m.prospect_id));
-    contacts.forEach((c:any)=>{if(c.outcome==="booked"||c.status==="meeting")booked.add(c.id)});
-    const qualified=contacts.filter((c:any)=>["qualified","meeting","won"].includes(c.status)||c.outcome==="qualified");
+    const bookedReported=new Set(meetings.filter((m:any)=>m.lifecycle_status==="MEETING_BOOKED_REPORTED").map((m:any)=>m.prospect_id));
+    contacts.forEach((c:any)=>{if(c.outcome==="booked"||c.status==="meeting")bookedReported.add(c.id)});
+    const bookedVerified=new Set(meetings.filter((m:any)=>m.lifecycle_status==="MEETING_BOOKED").map((m:any)=>m.prospect_id));
+    const qualified=contacts.filter((c:any)=>isQualifiedContact(c));
     const outcomeReported=contacts.filter((c:any)=>c.outcome==="converted"||c.status==="won").length;
     const independentlyVerified=new Set(proof.filter((p:any)=>p.kind==="conversion"&&p.verification==="independent_verified").map((p:any)=>p.prospect_id));
     return reply({
       workspace:workspace[0],contacts,campaigns,messages,evidence:proof,meetings,completed_actions:completedActions,saved_views:savedViews,
       metrics:{goal:10,contacts:contacts.length,contacted:touched.size,replied:responded.size,
         provider_replies:providerReplies.size,reply_rate:touched.size?Math.round(100*repliedToSent.size/touched.size):0,
-        booked:booked.size,qualified:qualified.length,converted_reported:outcomeReported,
+        booked:bookedVerified.size,booked_reported:bookedReported.size,qualified:qualified.length,converted_reported:outcomeReported,
         converted_verified:independentlyVerified.size,
         overdue:dueNow.length,unscheduled:unplanned.length,pending_drafts:pendingDrafts,
         completed_actions:completedActions.length}
@@ -414,16 +427,18 @@ export async function handleFieldOps(req:Request,db:DB,w:string,api:string,parse
     if(!p)return error("مخاطب پیدا نشد.",404);
     if(!outcomeTypes.includes(outcome))return error("نتیجه نامعتبر است.");
     if(relationshipClosed(p))return error("رابطه بسته است؛ سند تاریخی را بدون تغییر وضعیت ثبت کنید.",409);
-    const summary=clean(b.summary,2000),ref=validUrl(b.evidence_url),when=iso(b.when_at);
+    const summary=clean(b.summary,2000),ref=validUrl(b.evidence_url),when=iso(b.when_at),
+      meetingPurpose=clean(b.meeting_purpose,700),expectedOutcome=clean(b.expected_outcome,700);
     if(!summary)return error("شرح نتیجه و مبنای ثبت ضروری است.");
     if(b.when_at&&!when)return error("زمان جلسه نامعتبر است.");
+    if(outcome==="booked"&&(!when||!meetingPurpose||!expectedOutcome))return error("برای ثبت جلسه رزروشده، زمان، هدف مشخص و خروجی مورد انتظار ضروری است.",422);
     const status=outcome==="qualified"?"qualified":outcome==="booked"?"meeting":outcome==="converted"?"won":
       outcome==="lost"||outcome==="not_fit"?"lost":p.status;
     const changed=await db.unsafe("UPDATE os_prospects SET outcome=$3,status=$4,outcome_reported_at=now(),evidence_url=$5,qualification=CASE WHEN $3='qualified' THEN $6 ELSE qualification END WHERE workspace_id=$1 AND id=$2 AND status NOT IN ('lost','unsubscribed') RETURNING id",
       [w,pid,outcome,status,ref,summary]);
     if(!changed.length)return error("وضعیت مخاطب تغییر کرده است.",409);
     if(outcome==="booked"&&when){
-      await db.unsafe("INSERT INTO os_meetings(id,workspace_id,prospect_id,when_at,url,notes) VALUES($1,$2,$3,$4,$5,$6)",[id(),w,pid,when,validUrl(b.meeting_url),summary]);
+      await db.unsafe("INSERT INTO os_meetings(id,workspace_id,prospect_id,when_at,url,notes,purpose,expected_outcome,lifecycle_status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'MEETING_BOOKED_REPORTED')",[id(),w,pid,when,validUrl(b.meeting_url),summary,meetingPurpose,expectedOutcome]);
     }
     await evidence(db,w,pid,p.campaign_id,"",outcome==="converted"?"conversion":"outcome",summary,"operator_report",ref,"self_reported");
     await audit(db,w,"fa_outcome","نتیجه گزارش‌شده ثبت شد: "+outcome);
